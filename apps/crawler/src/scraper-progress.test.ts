@@ -66,8 +66,8 @@ beforeEach(async () => {
   vi.mocked(getCurrentGroup).mockResolvedValue(null);
   vi.mocked(getAllGroups).mockResolvedValue([{ id: "group-a", name: "Group A", isCurrent: false }]);
   vi.mocked(clickRefreshButton).mockResolvedValue({
-    completed: false,
-    incompleteAccounts: ["Institution A", "Institution B"],
+    result: { completed: false, incompleteAccounts: ["Institution A", "Institution B"] },
+    registeredAccounts: { accounts: [] },
   });
   vi.mocked(getRegisteredAccounts).mockResolvedValue({ accounts: [] });
   vi.mocked(getManualHoldingAccountMap).mockResolvedValue(new Map());
@@ -220,7 +220,7 @@ describe("scraper progress", () => {
     vi.mocked(getData).mockRejectedValueOnce(new Error("request failed"));
 
     await expect(
-      scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress),
+      scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress, { skipRefresh: step === "registered_accounts" }),
     ).rejects.toThrow("request failed");
 
     expect(progress.getState().timeline).toContainEqual(
@@ -259,7 +259,7 @@ describe("scraper progress", () => {
         nextCheckSeconds: 30,
         remainingCount: 1,
       });
-      return { completed: true, incompleteAccounts: [] };
+      return { result: { completed: true, incompleteAccounts: [] }, registeredAccounts: { accounts: [] } };
     });
 
     await scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress);
@@ -315,8 +315,8 @@ describe("scraper progress", () => {
       });
       waitingState = progress.getState();
       return {
-        completed: false,
-        incompleteAccounts: ["Institution A", "Institution B"],
+        result: { completed: false, incompleteAccounts: ["Institution A", "Institution B"] },
+        registeredAccounts: { accounts: [] },
       };
     });
 

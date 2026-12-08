@@ -182,10 +182,24 @@ export interface SpendingTargetsData {
 }
 
 // --- Refresh Result ---
+export interface RefreshAccountEvidence {
+  name: string;
+  beforeLastUpdatedAt: string | null;
+  importLastUpdatedAt: string | null;
+  updated: boolean;
+}
+
+export interface RefreshEvidence {
+  startedAt: string;
+  accountsObservedAt: string;
+  accounts: RefreshAccountEvidence[];
+}
+
 export interface RefreshResult {
   completed: boolean;
   incompleteAccounts: string[];
   remainingCount?: number;
+  evidence?: RefreshEvidence;
 }
 
 // --- Scraped Data ---

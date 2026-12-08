@@ -1,3 +1,4 @@
+import type { AccountStatus } from "@mf-dashboard/db/types";
 import type { Page } from "playwright";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { info } from "../logger.js";
@@ -5,12 +6,13 @@ import { runRefreshStage } from "./refresh-diagnostics.js";
 import {
   clickRefreshButton,
   getMaxWaitMinutes,
-  getRefreshStatus,
   navigateToAccountsPage,
   prepareRefreshPage,
-  summarizeRefreshRows,
-  type RefreshStatusRow,
 } from "./refresh.js";
+import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
+import { getRegisteredAccounts } from "./registered-accounts.js";
+
+vi.mock("./registered-accounts.js", () => ({ getRegisteredAccounts: vi.fn() }));
 
 function diagnosticEventMethods() {
   return { on: vi.fn<() => void>(), off: vi.fn<() => void>() };
@@ -56,7 +58,11 @@ function preparationPage() {
   return { page, button, goto, waitForLoadState };
 }
 
-afterEach(() => vi.mocked(info).mockClear());
+afterEach(() => {
+  vi.mocked(info).mockClear();
+  vi.mocked(getRegisteredAccounts).mockReset();
+  vi.useRealTimers();
+});
 
 describe("getMaxWaitMinutes", () => {
   test.each([undefined, "", "0", "-1", "Infinity", "NaN"])(
@@ -68,100 +74,6 @@ describe("getMaxWaitMinutes", () => {
 
   test("有限の正数を返す", () => {
     expect(getMaxWaitMinutes({ MAX_WAIT_MINUTES: "12.5" })).toBe(12.5);
-  });
-});
-
-describe("summarizeRefreshRows", () => {
-  test.each<{
-    expected: { incompleteAccounts: string[]; remainingCount: number };
-    name: string;
-    rows: RefreshStatusRow[];
-  }>([
-    {
-      name: "更新中のアカウント名と件数を返す",
-      rows: [
-        { name: "Institution A", statuses: ["更新中"] },
-        { name: "Institution B", statuses: ["正常"] },
-        { name: "Institution C", statuses: ["更新中"] },
-      ],
-      expected: {
-        incompleteAccounts: ["Institution A", "Institution C"],
-        remainingCount: 2,
-      },
-    },
-    {
-      name: "複数の状態セルに更新中があれば1件として数える",
-      rows: [{ name: "Institution A", statuses: ["更新中", "正常"] }],
-      expected: { incompleteAccounts: ["Institution A"], remainingCount: 1 },
-    },
-    {
-      name: "完全一致しない状態は更新中として数えない",
-      rows: [
-        { name: "Institution A", statuses: ["更新中 → 一時停止中"] },
-        { name: "Institution B", statuses: ["再更新中"] },
-      ],
-      expected: { incompleteAccounts: [], remainingCount: 0 },
-    },
-    {
-      name: "空の行一覧は0件を返す",
-      rows: [],
-      expected: { incompleteAccounts: [], remainingCount: 0 },
-    },
-    {
-      name: "名称がない更新中行も件数には含める",
-      rows: [{ name: null, statuses: [" 更新中 "] }],
-      expected: { incompleteAccounts: [], remainingCount: 1 },
-    },
-    {
-      name: "空白のみの名称は除外し更新中行を件数には含める",
-      rows: [{ name: " \t ", statuses: ["更新中"] }],
-      expected: { incompleteAccounts: [], remainingCount: 1 },
-    },
-  ])("$name", ({ rows, expected }) => {
-    expect(summarizeRefreshRows(rows)).toEqual(expected);
-  });
-});
-
-describe("getRefreshStatus", () => {
-  test("service linkがない更新中行は先頭セルの名称を使う", async () => {
-    const statusCells = {
-      allTextContents: vi.fn<() => Promise<string[]>>().mockResolvedValue(["更新中"]),
-    };
-    const nameLink = {
-      count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-    };
-    const firstCell = {
-      textContent: vi.fn<() => Promise<string | null>>().mockResolvedValue(" Institution A "),
-    };
-    const allCells = {
-      first: vi.fn<() => typeof firstCell>().mockReturnValue(firstCell),
-    };
-    const nameLinkLocator = {
-      first: vi.fn<() => typeof nameLink>().mockReturnValue(nameLink),
-    };
-    const row = {
-      locator: vi.fn<
-        (selector: string) => typeof statusCells | typeof nameLinkLocator | typeof allCells
-      >((selector) => {
-        if (selector === "td.account-status") return statusCells;
-        if (selector === "td.service a") return nameLinkLocator;
-        return allCells;
-      }),
-    };
-    const rows = {
-      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-      nth: vi.fn<() => typeof row>().mockReturnValue(row),
-    };
-    const page = {
-      ...diagnosticEventMethods(),
-      locator: vi.fn<() => typeof rows>().mockReturnValue(rows),
-    } as unknown as Page;
-
-    await expect(getRefreshStatus(page)).resolves.toEqual({
-      incompleteAccounts: ["Institution A"],
-      remainingCount: 1,
-    });
-    expect(firstCell.textContent).toHaveBeenCalledOnce();
   });
 });
 
@@ -374,68 +286,61 @@ describe("prepareRefreshPage", () => {
 });
 
 describe("clickRefreshButton", () => {
-  test("60秒間隔で監視し、遷移の割り込みから復帰しても一括更新を押し直さない", async () => {
-    const refreshButton = {
-      click: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-      waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    };
-    const rows = {
-      count: vi.fn<() => Promise<number>>().mockResolvedValueOnce(1).mockResolvedValueOnce(0),
-      nth: () => ({
-        locator: (selector: string) =>
-          selector === "td.account-status"
-            ? { allTextContents: async () => ["更新中"] }
-            : { first: () => ({ count: async () => 1, textContent: async () => "Institution A" }) },
-      }),
-    };
-    const goto = vi
-      .fn<Page["goto"]>()
-      .mockResolvedValueOnce(null) // Home before the single refresh click.
-      .mockResolvedValueOnce(null) // Initial status check.
-      .mockRejectedValueOnce(new Error("Navigation is interrupted by another navigation"))
-      .mockResolvedValueOnce(null); // Retry the accounts page only.
-    const waitForTimeout = vi.fn<Page["waitForTimeout"]>().mockResolvedValue(undefined);
-    const onWaiting =
-      vi.fn<(progress: { remainingCount: number; nextCheckSeconds: number }) => void>();
-    const page = {
-      ...diagnosticEventMethods(),
-      goto,
-      isClosed: () => false,
-      waitForLoadState: vi.fn<Page["waitForLoadState"]>().mockResolvedValue(undefined),
-      waitForTimeout,
-      locator: (selector: string) => {
-        if (selector === 'a:has-text("一括更新")') return { first: () => refreshButton };
-        if (selector === 'iframe[title="Modal Message"]')
-          return { first: () => ({ count: async () => 0 }) };
-        if (selector === "#account-table tr:has(td.account-status)") return rows;
-        throw new Error(`Unexpected locator: ${selector}`);
-      },
-    } as unknown as Page;
+  const started = new Date("2026-12-01T21:33:10.000Z");
+  const linked = (mfId: string, lastUpdated: string, status: AccountStatus["status"] = "ok"): AccountStatus => ({
+    mfId, name: "Institution " + mfId, status, lastUpdated, type: "自動連携",
+    url: "/accounts/show/" + mfId, totalAssets: 0,
+  });
 
-    await expect(clickRefreshButton(page, { onWaiting })).resolves.toEqual({
-      completed: true,
-      incompleteAccounts: [],
+  test("口座一覧が空でも、正常口座の更新時刻が進むまで1回のクリックで待つ", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(started);
+    const before = linked("a", "12/01 06:33");
+    const after = linked("a", "12/02 06:35");
+    vi.mocked(getRegisteredAccounts).mockResolvedValueOnce({ accounts: [before] })
+      .mockResolvedValueOnce({ accounts: [] }).mockResolvedValueOnce({ accounts: [before] })
+      .mockResolvedValueOnce({ accounts: [after] });
+    const { page, button } = preparationPage();
+    page.waitForTimeout = vi.fn(async (ms) => { vi.setSystemTime(Date.now() + ms); });
+    const onWaiting = vi.fn();
+
+    await expect(clickRefreshButton(page, { onWaiting })).resolves.toMatchObject({
+      result: { completed: true, remainingCount: 0, evidence: { accounts: [
+        { updated: true, beforeLastUpdatedAt: "2026-11-30T21:33:00.000Z", importLastUpdatedAt: "2026-12-01T21:35:00.000Z" },
+      ] } },
+      registeredAccounts: { accounts: [after] },
     });
-    expect(waitForTimeout.mock.calls).toEqual([[3000], [60000]]);
-    expect(onWaiting).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ remainingCount: 1, nextCheckSeconds: 60 }),
-    );
-    expect(onWaiting).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ remainingCount: 0, nextCheckSeconds: 60 }),
-    );
-    expect(refreshButton.click).toHaveBeenCalledOnce();
-    expect(goto).toHaveBeenCalledTimes(4);
-    expect(
-      goto.mock.calls.slice(1).every(([url]) => url === "https://moneyforward.com/accounts"),
-    ).toBe(true);
-    expect(navigationDecisions()).toEqual([
-      expect.objectContaining({
-        decision: "retry",
-        failure_kind: "navigation_interrupted",
-        retry_delay_ms: 1000,
-      }),
+    expect(onWaiting.mock.calls.map(([progress]) => progress.remainingCount)).toEqual([1, 1, 0]);
+    expect(button.click).toHaveBeenCalledOnce();
+  });
+
+  test("期限を延ばさず、最後に読めた口座情報と未更新口座を返す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(started);
+    const accounts = [linked("a", "12/01 06:33"), linked("b", "12/01 06:33", "suspended")];
+    vi.mocked(getRegisteredAccounts).mockResolvedValueOnce({ accounts }).mockResolvedValue({ accounts: [] });
+    const { page, button } = preparationPage();
+    page.waitForTimeout = vi.fn(async (ms) => { vi.setSystemTime(Date.now() + ms); });
+    const out = await clickRefreshButton(page, { maxWaitMinutes: 20, pollIntervalMs: 60000 });
+    expect(Date.now() - started.getTime()).toBeLessThanOrEqual(20 * 60000);
+    expect(out).toMatchObject({
+      result: { completed: false, remainingCount: 1, incompleteAccounts: ["Institution a"], evidence: { accounts: [
+        { updated: false, importLastUpdatedAt: "2026-11-30T21:33:00.000Z" },
+      ] } },
+      registeredAccounts: { accounts },
+    });
+    expect(button.click).toHaveBeenCalledOnce();
+  });
+
+  test("開始分内の更新は開始後に採った基準値から前進した場合だけ認める", () => {
+    const old = linked("a", "12/01 06:33");
+    const sameMinute = linked("b", "12/02 06:33");
+    const blocked = linked("c", "12/01 06:33", "error");
+    const start = started.getTime();
+    const targets = refreshTargets([old, sameMinute, blocked], start);
+    const result = compareRefresh(targets, [linked("a", "12/02 06:33"), sameMinute, blocked], start, start + 1000);
+    expect(result.evidence.accounts.map(({ name, updated }) => [name, updated])).toEqual([
+      ["Institution a", true], ["Institution b", false],
     ]);
   });
 
@@ -478,9 +383,10 @@ describe("clickRefreshButton", () => {
       })),
     } as unknown as Page;
 
-    const result = await clickRefreshButton(page);
+    vi.mocked(getRegisteredAccounts).mockResolvedValue({ accounts: [linked("a", "12/01 06:33", "error")] });
+    const { result } = await clickRefreshButton(page);
 
     expect(clicks).toEqual(["close", "refresh"]);
-    expect(result).toEqual({ completed: true, incompleteAccounts: [] });
+    expect(result).toMatchObject({ completed: true, incompleteAccounts: [] });
   });
 });

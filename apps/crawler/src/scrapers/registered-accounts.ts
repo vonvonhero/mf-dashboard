@@ -5,130 +5,73 @@ import { debug } from "../logger.js";
 import { parseJapaneseNumber } from "../parsers.js";
 import { withAccountsPageDiagnostics } from "./accounts-diagnostics.js";
 
-export async function getRegisteredAccounts(page: Page): Promise<RegisteredAccounts> {
+export async function getRegisteredAccounts(
+  page: Page,
+  { alreadyOnAccountsPage = false, deadline = Infinity, requireLinkedRows = false } = {},
+): Promise<RegisteredAccounts> {
   return withAccountsPageDiagnostics(page, "registered_accounts", async (checkpoint, nav) => {
     debug("Getting registered accounts from /accounts page...");
-
-    await checkpoint("navigation");
-    nav("started");
-    await page.goto(mfUrls.accounts, {
-      waitUntil: "domcontentloaded",
-    });
-    nav("completed");
-    // テーブルが表示されるまで待機
-    await checkpoint("table_wait");
-    await page.locator("#account-table").first().waitFor({ state: "visible", timeout: 10000 });
-
-    await checkpoint("row_read");
-    const accounts: AccountStatus[] = [];
-
-    // Get all #account-table tables (first is manual, second is auto-linked)
-    const tables = page.locator("#account-table");
-    const tableCount = await tables.count();
-
-    for (let t = 0; t < tableCount; t++) {
-      const table = tables.nth(t);
-      const rows = table.locator("tbody tr");
-      const rowCount = await rows.count();
-
-      // Skip header row (first row contains headers)
-      for (let i = 1; i < rowCount; i++) {
-        const row = rows.nth(i);
-        const cells = row.locator("td");
-        const cellCount = await cells.count();
-
-        if (cellCount >= 3) {
-          // For auto-linked accounts: 金融機関 | 資産 | 登録日（最終取得日） | 更新状態 | ...
-          const nameCell = await cells
-            .nth(0)
-            .textContent({ timeout: 1000 })
-            .catch(() => "");
-          const assetsText = await cells
-            .nth(1)
-            .textContent({ timeout: 1000 })
-            .catch(() => "0");
-          const dateText = await cells
-            .nth(2)
-            .textContent({ timeout: 1000 })
-            .catch(() => "");
-          const statusText =
-            cellCount >= 4
-              ? await cells
-                  .nth(3)
-                  .textContent({ timeout: 1000 })
-                  .catch(() => "")
-              : "";
-
-          // Try account name link first (e.g., /accounts/show/xxx)
-          // Fall back to edit link or form action (e.g., /accounts/edit/xxx for 携帯 accounts)
-          const url =
-            (await cells
-              .nth(0)
-              .locator("a[href*='/accounts/show']")
-              .first()
-              .getAttribute("href", { timeout: 1000 })
-              .catch(() => "")) ||
-            (await row
-              .locator("a[href*='/accounts/edit/']")
-              .first()
-              .getAttribute("href", { timeout: 1000 })
-              .catch(() => "")) ||
-            (await row
-              .locator("form[action*='/accounts/edit/']")
-              .first()
-              .getAttribute("action", { timeout: 1000 })
-              .catch(() => ""));
-
-          if (nameCell) {
-            // Parse name - first line before any parentheses or newlines
-            let name = nameCell.trim();
-            // Get first line
-            const firstLine = name.split(/[\n\r]/)[0].trim();
-            // Skip if it's a header row
-            if (firstLine === "登録名" || firstLine === "金融機関") {
-              continue;
-            }
-            name = firstLine;
-
-            let status: AccountStatus["status"] = "ok";
-            let errorMessage: string | undefined = undefined;
-
-            if (statusText?.includes("正常")) {
-              status = "ok";
-            } else if (statusText?.includes("更新中")) {
-              status = "updating";
-              errorMessage = statusText.trim();
-            } else if (statusText?.includes("取得を停止しています")) {
-              status = "suspended";
-            } else if (statusText && statusText.trim()) {
-              // 正常でも更新中でも停止中でもない場合はエラー扱い
-              status = "error";
-              errorMessage = statusText.trim();
-            }
-
-            // Parse last updated from dateText (format: 登録日\n(最終取得日))
-            const lastUpdatedMatch = dateText?.match(/\(([^)]+)\)/);
-            const lastUpdated = lastUpdatedMatch ? lastUpdatedMatch[1] : dateText?.trim() || "";
-
-            // Extract mfId from URL (e.g., "/accounts/show/xxx", "/accounts/show_manual/xxx", "/accounts/edit/xxx")
-            const mfIdMatch = url?.match(/\/accounts\/(?:show(?:_manual)?|edit)\/([^/?]+)/);
-            const mfId = mfIdMatch ? mfIdMatch[1] : `manual-${name}`;
-
-            accounts.push({
-              mfId,
-              name,
-              type: t === 0 ? "手動" : "自動連携",
-              status,
-              lastUpdated,
-              url: url || "",
-              totalAssets: parseJapaneseNumber(assetsText || "0"),
-              errorMessage,
-            });
-          }
-        }
-      }
+    if (!alreadyOnAccountsPage) {
+      await checkpoint("navigation");
+      nav("started");
+      await page.goto(mfUrls.accounts, { waitUntil: "domcontentloaded" });
+      nav("completed");
     }
 
+    await checkpoint("table_wait");
+    const tables = page.locator("#account-table");
+    const linkedRows = tables.nth(1).locator("tbody tr:has(td)").or(tables.locator("tr:has(td.account-status)"));
+    const ready = requireLinkedRows ? linkedRows.first() : tables.first();
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) throw new Error("Registered accounts Timeout");
+    await ready.waitFor({ state: "visible", timeout: Math.min(10000, remainingMs) });
+
+    await checkpoint("row_read");
+    // Read the displayed table in one DOM snapshot to keep row identities, amounts,
+    // and timestamps together when the service replaces the table during an update.
+    const rows = await tables.evaluateAll((elements) => elements.flatMap((table, index) =>
+      Array.from(table.querySelectorAll("tbody tr"), (row) => {
+        const cells = row.querySelectorAll("td");
+        const statusCells = Array.from(row.querySelectorAll("td.account-status"));
+        return {
+          autoLinked: index !== 0 || statusCells.length !== 0,
+          name: cells[0]?.textContent ?? "",
+          amount: cells[1]?.textContent ?? "",
+          date: cells[2]?.textContent ?? "",
+          status: [...new Set([cells[3], ...statusCells])].map((cell) => cell?.textContent ?? "").join(" "),
+          link: cells[0]?.querySelector("a[href*='/accounts/show']")?.getAttribute("href")
+            || row.querySelector("a[href*='/accounts/edit/']")?.getAttribute("href")
+            || row.querySelector("form[action*='/accounts/edit/']")?.getAttribute("action")
+            || "",
+        };
+      }),
+    ));
+    const accounts: AccountStatus[] = [];
+    for (const row of rows) {
+      const name = row.name.trim().split(/[\n\r]/)[0].trim();
+      if (!name || name === "登録名" || name === "金融機関") continue;
+
+      let status: AccountStatus["status"] = row.autoLinked ? "unknown" : "ok";
+      const message = row.status.trim();
+      if (/取得を停止しています|一時停止/.test(message)) status = "suspended";
+      else if (/設定エラー|ワンタイムパスワード|重要なお知らせ/.test(message)) status = "error";
+      else if (message.includes("更新中")) status = "updating";
+      else if (message.includes("正常")) status = "ok";
+      else if (message) status = "error";
+
+      const lastUpdated = row.date.match(/\(([^)]+)\)/)?.[1] ?? row.date.trim();
+      const mfId = row.link.match(/\/accounts\/(?:show(?:_manual)?|edit)\/([^/?]+)/)?.[1] ?? ("manual-" + name);
+      accounts.push({
+        mfId,
+        name,
+        type: row.autoLinked ? "自動連携" : "手動",
+        status,
+        lastUpdated,
+        url: row.link,
+        totalAssets: parseJapaneseNumber(row.amount),
+        errorMessage: status === "error" || status === "updating" ? message : undefined,
+      });
+    }
     return { accounts };
   });
 }

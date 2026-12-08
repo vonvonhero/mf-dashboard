@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { open, mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import type { RefreshEvidence } from "@mf-dashboard/db/types";
 
 const DEFAULT_STATE_PATH = path.resolve(
   import.meta.dirname,
@@ -43,6 +44,7 @@ interface CrawlerRunRefreshMetadata {
   maxWaitMinutes: number;
   remainingAccounts: number;
   incompleteAccounts: string[];
+  evidence?: RefreshEvidence;
 }
 
 export type CrawlerRunStepDetails =

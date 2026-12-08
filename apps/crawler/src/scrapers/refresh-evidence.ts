@@ -44,7 +44,9 @@ export function refreshTargets(accounts: AccountStatus[], observedAt: number): R
       || new Set(linked.map((account) => account.mfId)).size !== linked.length) {
     throw new Error("Could not verify the linked accounts before the refresh");
   }
-  return linked.filter((account) => account.status === "ok").map((account) => ({
+  // An unreadable status (unknown) is not one of the agreed exclusions (error, OTP, suspended, notice).
+  // Keep it as a target so it cannot silently leave the check or make an empty set look complete.
+  return linked.filter((account) => account.status === "ok" || account.status === "unknown").map((account) => ({
     mfId: account.mfId,
     name: account.name,
     lastUpdated: lastUpdate(account.lastUpdated, observedAt),

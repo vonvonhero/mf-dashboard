@@ -344,6 +344,18 @@ describe("clickRefreshButton", () => {
     ]);
   });
 
+  test("状態を読めない口座（unknown）も判定の対象に残し、黙って完了扱いにしない", () => {
+    const start = started.getTime();
+    const blocked = linked("a", "12/01 06:33", "error");
+    const unreadable = linked("b", "12/01 06:33", "unknown");
+    const targets = refreshTargets([blocked, unreadable], start);
+    expect(targets.map((target) => target.name)).toEqual(["Institution b"]);
+    const stuck = compareRefresh(targets, [blocked, unreadable], start, start + 1000);
+    expect(stuck).toMatchObject({ completed: false, remainingCount: 1, incompleteAccounts: ["Institution b"] });
+    const mixed = refreshTargets([linked("c", "12/01 06:33"), unreadable], start);
+    expect(mixed.map((target) => target.name)).toEqual(["Institution c", "Institution b"]);
+  });
+
   test("Modal Message iframe が出ていても閉じてから更新を押せる", async () => {
     const clicks: string[] = [];
     const refreshButton = {

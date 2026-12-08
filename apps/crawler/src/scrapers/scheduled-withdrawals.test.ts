@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyScheduledWithdrawals,
   parseScheduledWithdrawalSummary,
+  parseWithdrawalRows,
 } from "./scheduled-withdrawals.js";
 
 describe("parseScheduledWithdrawalSummary", () => {
@@ -13,6 +14,28 @@ describe("parseScheduledWithdrawalSummary", () => {
     ["利用残高：42,000円", undefined],
   ])("合計見出し %s を解析する", (text, expected) => {
     expect(parseScheduledWithdrawalSummary(text)).toEqual(expected);
+  });
+});
+
+describe("parseWithdrawalRows", () => {
+  it("カード行ごとの引き落とし日と円額を組にする", () => {
+    expect(
+      parseWithdrawalRows([
+        { amount: "－１２，３４５円 （2026/12/9）", date: null },
+        { amount: "−3,400円", date: "2026年12月21日" },
+        { amount: "-", date: null },
+      ]),
+    ).toEqual([
+      { due_date: "2026-12-09", amount_jpy: -12_345 },
+      { due_date: "2026-12-21", amount_jpy: -3_400 },
+    ]);
+  });
+
+  it("予定がない行と、金額・日付の組を読めない行を区別する", () => {
+    expect(parseWithdrawalRows([{ amount: "未定", date: null }])).toEqual([]);
+    for (const amount of [null, "-2,000円", "-2,000円 (2026/02/30)"]) {
+      expect(parseWithdrawalRows([{ amount, date: null }])).toBeUndefined();
+    }
   });
 });
 

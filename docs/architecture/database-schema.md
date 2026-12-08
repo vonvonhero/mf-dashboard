@@ -56,6 +56,7 @@ erDiagram
         integer total_assets
         integer scheduled_withdrawal_amount
         integer scheduled_withdrawal_confirmed
+        text scheduled_withdrawals "JSON: 最後に確認した引落し予定の金額・日付と取得日時"
         text error_message
         text created_at
         text updated_at

@@ -113,6 +113,40 @@ describe("saveAccountStatus", () => {
     expect(result?.scheduledWithdrawalAmount).toBe(42_000);
     expect(result?.scheduledWithdrawalConfirmed).toBe(true);
   });
+
+  test("引き落とし予定は新しく確認できた内容で置き換える", async () => {
+    const card: AccountStatus = {
+      mfId: "card-a",
+      name: "カード A",
+      type: "自動連携",
+      status: "ok",
+      lastUpdated: "2026-12-08",
+      url: "/accounts/show/card-a",
+      totalAssets: 0,
+    };
+    const accountId = await upsertAccount(db, card);
+    const save = (snapshot?: AccountStatus["scheduledWithdrawals"]) =>
+      saveAccountStatuses(db, [{ accountId, status: { ...card, scheduledWithdrawals: snapshot } }]);
+    const read = async () =>
+      (await db.select().from(schema.accountStatuses).get())?.scheduledWithdrawals;
+    const first = {
+      observed_at: "2026-12-08T00:00:00.000Z",
+      entries: [{ due_date: "2026-12-21", amount_jpy: -42_000 }],
+    };
+    const revised = {
+      observed_at: "2026-12-09T00:00:00.000Z",
+      entries: [{ due_date: "2026-12-21", amount_jpy: -35_000 }],
+    };
+    await save(first);
+    expect(await read()).toEqual(first);
+    await save(revised);
+    await save();
+    await save(first);
+    expect(await read()).toEqual(revised);
+    const empty = { observed_at: "2026-12-10T00:00:00.000Z", entries: [] };
+    await save(empty);
+    expect(await read()).toEqual(empty);
+  });
 });
 
 describe("updateAccountCategory", () => {

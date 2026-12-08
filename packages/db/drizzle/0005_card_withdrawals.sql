@@ -1,0 +1,1 @@
+ALTER TABLE `account_statuses` ADD `scheduled_withdrawals` text;

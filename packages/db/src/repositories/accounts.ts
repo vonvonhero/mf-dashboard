@@ -144,6 +144,7 @@ export async function saveAccountStatuses(
         status: status.status,
         lastUpdated: isoLastUpdated,
         totalAssets: status.totalAssets ?? 0,
+        scheduledWithdrawals: status.scheduledWithdrawals,
         errorMessage: status.errorMessage ?? null,
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -159,6 +160,11 @@ export async function saveAccountStatuses(
           status: sql`excluded.status`,
           lastUpdated: sql`excluded.last_updated`,
           totalAssets: sql`excluded.total_assets`,
+          scheduledWithdrawals: sql`CASE
+            WHEN json_extract(excluded.scheduled_withdrawals, '$.observed_at')
+              >= COALESCE(json_extract(${schema.accountStatuses.scheduledWithdrawals}, '$.observed_at'), '')
+            THEN excluded.scheduled_withdrawals
+            ELSE ${schema.accountStatuses.scheduledWithdrawals} END`,
           errorMessage: sql`excluded.error_message`,
           updatedAt: timestamp,
         },

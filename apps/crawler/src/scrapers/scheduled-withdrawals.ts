@@ -1,5 +1,9 @@
 import { formatIsoDateKey } from "@mf-dashboard/date-utils";
-import type { RegisteredAccounts, ScheduledWithdrawal, ScheduledWithdrawalSnapshot } from "@mf-dashboard/db/types";
+import type {
+  RegisteredAccounts,
+  ScheduledWithdrawal,
+  ScheduledWithdrawalSnapshot,
+} from "@mf-dashboard/db/types";
 import type { Page } from "playwright";
 import { parseJapaneseNumber } from "../parsers.js";
 
@@ -27,23 +31,34 @@ export async function getScheduledWithdrawalStatus(
   page: Page,
 ): Promise<ScheduledWithdrawalStatus | undefined> {
   const summaries = await page.locator("h1.heading-small").allTextContents();
-  const summary = summaries.map(parseScheduledWithdrawalSummary).find((status) => status !== undefined);
+  const summary = summaries
+    .map(parseScheduledWithdrawalSummary)
+    .find((status) => status !== undefined);
   const rows = await page.locator("table").evaluateAll((tables) => {
     for (const table of tables as HTMLTableElement[]) {
       const amountHeading = /^(?:次回)?引き?落と?し?予定額$/u;
-      const header = Array.from(table.rows).find(row => Array.from(row.cells).some(cell =>
-        cell.tagName === "TH" && amountHeading.test(cell.textContent?.trim() ?? ""),
-      ));
+      const header = Array.from(table.rows).find((row) =>
+        Array.from(row.cells).some(
+          (cell) => cell.tagName === "TH" && amountHeading.test(cell.textContent?.trim() ?? ""),
+        ),
+      );
       if (!header) continue;
       const headers = Array.from(header.cells);
-      const columns = [amountHeading, /^(?:次回)?(?:引き?落と?し?|お?支払[い]?)(?:予定)?日$/u].map(pattern => {
-        const index = headers.findIndex(cell => pattern.test(cell.textContent?.trim() ?? ""));
-        return index < 0 ? -1 : headers.slice(0, index).reduce((offset, cell) => offset + cell.colSpan, 0);
-      });
-      const body = Array.from(table.tBodies).flatMap(group => Array.from(group.rows));
-      return body.filter(row => row !== header && Array.from(row.cells).some(cell => cell.tagName === "TD"))
-        .map(row => {
-          const cells = Array.from(row.cells).flatMap(cell => [
+      const columns = [amountHeading, /^(?:次回)?(?:引き?落と?し?|お?支払[い]?)(?:予定)?日$/u].map(
+        (pattern) => {
+          const index = headers.findIndex((cell) => pattern.test(cell.textContent?.trim() ?? ""));
+          return index < 0
+            ? -1
+            : headers.slice(0, index).reduce((offset, cell) => offset + cell.colSpan, 0);
+        },
+      );
+      const body = Array.from(table.tBodies).flatMap((group) => Array.from(group.rows));
+      return body
+        .filter(
+          (row) => row !== header && Array.from(row.cells).some((cell) => cell.tagName === "TD"),
+        )
+        .map((row) => {
+          const cells = Array.from(row.cells).flatMap((cell) => [
             cell.textContent?.trim() ?? "",
             ...Array<null>(cell.colSpan - 1).fill(null),
           ]);
@@ -54,10 +69,13 @@ export async function getScheduledWithdrawalStatus(
   });
   const entries = rows?.length ? parseWithdrawalRows(rows) : undefined;
   if (entries === undefined) return summary;
-  return { ...(summary ?? { amount: 0, confirmed: false }), schedule: {
-    observed_at: new Date().toISOString(),
-    entries,
-  } };
+  return {
+    ...(summary ?? { amount: 0, confirmed: false }),
+    schedule: {
+      observed_at: new Date().toISOString(),
+      entries,
+    },
+  };
 }
 
 interface WithdrawalRow {
@@ -71,7 +89,9 @@ export function parseWithdrawalRows(rows: WithdrawalRow[]): ScheduledWithdrawal[
     if (row.amount === null) return undefined;
     const amountCell = row.amount.normalize("NFKC").trim();
     if (/^(?:[-–—−]|未定|未確定)?$/u.test(amountCell)) continue;
-    const match = /^([+\-−]?(?:\d+|\d{1,3}(?:,\d{3})+))\s*円(?:\s*\(\s*([^()]+)\s*\))?$/u.exec(amountCell);
+    const match = /^([+\-−]?(?:\d+|\d{1,3}(?:,\d{3})+))\s*円(?:\s*\(\s*([^()]+)\s*\))?$/u.exec(
+      amountCell,
+    );
     if (!match) return undefined;
     const rawDate = (match[2] ?? row.date ?? "").normalize("NFKC").trim();
     const date = /^(\d{4})[/年-](\d{1,2})[/月-](\d{1,2})日?$/u.exec(rawDate);
@@ -79,7 +99,11 @@ export function parseWithdrawalRows(rows: WithdrawalRow[]): ScheduledWithdrawal[
     if (!date || !Number.isSafeInteger(amount)) return undefined;
     try {
       entries.push({
-        due_date: formatIsoDateKey({ year: Number(date[1]), month: Number(date[2]), day: Number(date[3]) }),
+        due_date: formatIsoDateKey({
+          year: Number(date[1]),
+          month: Number(date[2]),
+          day: Number(date[3]),
+        }),
         amount_jpy: amount,
       });
     } catch {

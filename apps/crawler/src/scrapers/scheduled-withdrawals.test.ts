@@ -19,11 +19,13 @@ describe("parseScheduledWithdrawalSummary", () => {
 
 describe("parseWithdrawalRows", () => {
   it("カード行ごとの引き落とし日と円額を組にする", () => {
-    expect(parseWithdrawalRows([
-      { amount: "－１２，３４５円 （2026/12/9）", date: null },
-      { amount: "−3,400円", date: "2026年12月21日" },
-      { amount: "-", date: null },
-    ])).toEqual([
+    expect(
+      parseWithdrawalRows([
+        { amount: "－１２，３４５円 （2026/12/9）", date: null },
+        { amount: "−3,400円", date: "2026年12月21日" },
+        { amount: "-", date: null },
+      ]),
+    ).toEqual([
       { due_date: "2026-12-09", amount_jpy: -12_345 },
       { due_date: "2026-12-21", amount_jpy: -3_400 },
     ]);

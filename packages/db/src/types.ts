@@ -95,6 +95,16 @@ export interface AssetHistory {
 }
 
 // --- Registered Accounts (/accounts) ---
+export interface ScheduledWithdrawal {
+  due_date: string;
+  amount_jpy: number;
+}
+
+export interface ScheduledWithdrawalSnapshot {
+  observed_at: string;
+  entries: ScheduledWithdrawal[];
+}
+
 export interface AccountStatus {
   mfId: string;
   name: string;
@@ -105,6 +115,7 @@ export interface AccountStatus {
   totalAssets: number;
   scheduledWithdrawalAmount?: number;
   scheduledWithdrawalConfirmed?: boolean;
+  scheduledWithdrawals?: ScheduledWithdrawalSnapshot;
   errorMessage?: string;
 }
 

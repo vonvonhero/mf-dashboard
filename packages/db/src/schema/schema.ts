@@ -1,5 +1,6 @@
 import { relations } from "drizzle-orm";
 import { sqliteTable, text, integer, real, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import type { ScheduledWithdrawalSnapshot } from "../types";
 
 // ============================================================================
 // マスタ系
@@ -83,6 +84,8 @@ export const accountStatuses = sqliteTable("account_statuses", {
   lastUpdated: text("last_updated"), // ISO 8601形式
   totalAssets: integer("total_assets").default(0), // /accountsページから取得した資産額
   scheduledWithdrawalAmount: integer("scheduled_withdrawal_amount"),
+  scheduledWithdrawals: text("scheduled_withdrawals", { mode: "json" })
+    .$type<ScheduledWithdrawalSnapshot>(),
   scheduledWithdrawalConfirmed: integer("scheduled_withdrawal_confirmed", { mode: "boolean" })
     .notNull()
     .default(false),

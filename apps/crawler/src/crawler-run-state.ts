@@ -38,11 +38,26 @@ interface CrawlerRunMonthMetadata {
   month: string;
 }
 
+// apps/web imports this file by a relative path, so it must not depend on workspace packages
+// that the web image cannot resolve from apps/crawler. refresh-evidence.ts checks that this
+// shape stays identical to RefreshEvidence in @mf-dashboard/db.
+export interface CrawlerRunRefreshEvidence {
+  startedAt: string;
+  accountsObservedAt: string;
+  accounts: {
+    name: string;
+    beforeLastUpdatedAt: string | null;
+    importLastUpdatedAt: string | null;
+    updated: boolean;
+  }[];
+}
+
 interface CrawlerRunRefreshMetadata {
   kind: "refresh";
   maxWaitMinutes: number;
   remainingAccounts: number;
   incompleteAccounts: string[];
+  evidence?: CrawlerRunRefreshEvidence;
 }
 
 export type CrawlerRunStepDetails =

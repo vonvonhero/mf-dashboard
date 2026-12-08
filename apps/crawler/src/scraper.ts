@@ -95,6 +95,7 @@ async function scrapeGlobalData(
 
   // Refresh
   let refreshResult = null;
+  let refreshedAccounts: RegisteredAccounts | undefined;
   const refreshStep = await progress.startStep(CRAWLER_STEPS.refresh, {
     maxWaitMinutes: getMaxWaitMinutes(),
   });
@@ -110,16 +111,21 @@ async function scrapeGlobalData(
     await progress.skipStep(refreshStep);
   } else {
     try {
-      refreshResult = await clickRefreshButton(page, {
+      const refresh = await clickRefreshButton(page, {
+        startedAt: progress.getState().startedAt,
         onWaiting: (waiting) =>
           progress.updateStep(refreshStep, {
             ...waiting,
           }),
       });
+      refreshResult = refresh.result;
+      refreshedAccounts = refresh.registeredAccounts;
+      const evidence = refreshResult.evidence ? { evidence: refreshResult.evidence } : {};
       if (refreshResult.completed) {
         await progress.completeStep(refreshStep, {
           remainingCount: 0,
           incompleteAccounts: [],
+          ...evidence,
         });
       } else {
         await progress.warnStep(
@@ -134,6 +140,7 @@ async function scrapeGlobalData(
             maxWaitMinutes: getMaxWaitMinutes(),
             remainingCount: refreshResult.remainingCount ?? refreshResult.incompleteAccounts.length,
             incompleteAccounts: refreshResult.incompleteAccounts,
+            ...evidence,
           },
         );
       }
@@ -146,7 +153,7 @@ async function scrapeGlobalData(
   const registeredAccounts = await runCrawlerStep(
     progress,
     CRAWLER_STEPS.registeredAccounts,
-    () => getRegisteredAccounts(page),
+    async () => refreshedAccounts ?? getRegisteredAccounts(page),
     { failureCode: "registered_accounts_failed" },
   );
   log(`Registered accounts: ${registeredAccounts.accounts.length}`);
@@ -333,8 +340,11 @@ export async function scrape(page: Page, options: ScrapeOptions = {}): Promise<S
   const { skipRefresh = false } = options;
 
   let refreshResult = null;
+  let refreshedAccounts: RegisteredAccounts | undefined;
   if (!skipRefresh) {
-    refreshResult = await clickRefreshButton(page);
+    const refresh = await clickRefreshButton(page);
+    refreshResult = refresh.result;
+    refreshedAccounts = refresh.registeredAccounts;
   }
 
   const currentGroup = await getCurrentGroup(page);
@@ -343,7 +353,7 @@ export async function scrape(page: Page, options: ScrapeOptions = {}): Promise<S
   const cashFlow = await getCashFlow(page);
   const liabilities = await getLiabilities(page);
   const assetHistory = await getAssetHistory(page);
-  const originalRegisteredAccounts = await getRegisteredAccounts(page);
+  const originalRegisteredAccounts = refreshedAccounts ?? (await getRegisteredAccounts(page));
   const { portfolio, registeredAccounts } = await getPortfolioWithScheduledWithdrawals(
     page,
     originalRegisteredAccounts,

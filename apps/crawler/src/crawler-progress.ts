@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { RefreshEvidence } from "@mf-dashboard/db/types";
 import { safeErrorDetails, writeCrawlerDiagnostic } from "./auth/diagnostics.js";
 import {
   getCrawlerRunStatePath,
@@ -10,7 +11,10 @@ import {
   type CrawlerRunTimelineItem,
 } from "./crawler-run-state.js";
 
-export type CrawlerStepMetadata = Record<string, string | number | string[]>;
+export type CrawlerStepMetadata = Record<
+  string,
+  string | number | string[] | RefreshEvidence | undefined
+>;
 export type CrawlerReason = CrawlerRunReason;
 
 export interface CrawlerCurrentStep {
@@ -74,6 +78,11 @@ function toStepDetails(
           incompleteAccounts: Array.isArray(metadata.incompleteAccounts)
             ? metadata.incompleteAccounts
             : [],
+          ...(metadata.evidence &&
+          typeof metadata.evidence === "object" &&
+          !Array.isArray(metadata.evidence)
+            ? { evidence: metadata.evidence }
+            : {}),
         },
       };
     case "group_data":
@@ -188,6 +197,7 @@ export async function createCrawlerProgressReporter(
         maxWaitMinutes: item.metadata.maxWaitMinutes,
         remainingCount: item.metadata.remainingAccounts,
         incompleteAccounts: item.metadata.incompleteAccounts,
+        ...(item.metadata.evidence ? { evidence: item.metadata.evidence } : {}),
       };
     } else if (item.metadata?.kind === "group") {
       currentMetadata = { groupName: item.metadata.groupName };

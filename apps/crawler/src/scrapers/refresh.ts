@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { RefreshResult } from "@mf-dashboard/db/types";
+import type { RegisteredAccounts, RefreshResult } from "@mf-dashboard/db/types";
 import { mfUrls } from "@mf-dashboard/meta/urls";
 import type { Page } from "playwright";
 import { safeErrorDetails, writeCrawlerDiagnostic } from "../auth/diagnostics.js";
 import { debug, info, warn } from "../logger.js";
 import { withAccountsPageDiagnostics } from "./accounts-diagnostics.js";
 import { runRefreshStage } from "./refresh-diagnostics.js";
+import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
+import { getRegisteredAccounts } from "./registered-accounts.js";
 
 const DEFAULT_MAX_WAIT_MINUTES = 20;
 const POLL_INTERVAL_MS = 60000; // 60 seconds
@@ -15,6 +17,7 @@ const REFRESH_BUTTON_TIMEOUT_MS = 15000;
 
 interface NavigationOptions {
   retryDelayMs?: number;
+  deadline?: number;
 }
 
 function isRetryableNavigationError(error: unknown): boolean {
@@ -23,6 +26,13 @@ function isRetryableNavigationError(error: unknown): boolean {
     message.includes("net::ERR_ABORTED") ||
     message.includes("Timeout") ||
     safeErrorDetails(error).failure_kind === "navigation_interrupted"
+  );
+}
+
+function isRetryableAccountsReadError(error: unknown): boolean {
+  return (
+    isRetryableNavigationError(error) ||
+    ["execution_context_destroyed", "frame_detached"].includes(safeErrorDetails(error).failure_kind)
   );
 }
 
@@ -35,6 +45,8 @@ export async function navigateToAccountsPage(
   const operationId = randomUUID();
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const timeLeft = (options.deadline ?? Infinity) - Date.now();
+    if (timeLeft <= 0) throw new Error("Accounts navigation Timeout");
     try {
       await withAccountsPageDiagnostics(
         page,
@@ -44,7 +56,7 @@ export async function navigateToAccountsPage(
           navigation("started");
           await page.goto(mfUrls.accounts, {
             waitUntil: "domcontentloaded",
-            timeout: NAVIGATION_TIMEOUT_MS,
+            timeout: Math.min(NAVIGATION_TIMEOUT_MS, timeLeft),
           });
           navigation("completed");
         },
@@ -69,7 +81,9 @@ export async function navigateToAccountsPage(
         throw err;
       }
 
-      const retryable = isRetryableNavigationError(err);
+      const retryable =
+        isRetryableNavigationError(err) &&
+        (options.deadline ?? Infinity) - Date.now() > retryDelayMs;
       if (!retryable || attempt === MAX_RETRIES) {
         logDecision("stop", retryable ? "attempts_exhausted" : "error_not_retryable");
         throw err;
@@ -81,60 +95,6 @@ export async function navigateToAccountsPage(
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
   }
-}
-
-export async function getRefreshStatus(
-  page: Page,
-): Promise<{ incompleteAccounts: string[]; remainingCount: number }> {
-  return withAccountsPageDiagnostics(page, "refresh_status", async (checkpoint) => {
-    await checkpoint("status_read");
-    const rows = page.locator("#account-table tr:has(td.account-status)");
-    const count = await rows.count();
-    const refreshRows: RefreshStatusRow[] = [];
-
-    for (let i = 0; i < count; i++) {
-      const row = rows.nth(i);
-      const statuses = await row.locator("td.account-status").allTextContents();
-      const nameLink = row.locator("td.service a").first();
-      refreshRows.push({
-        name: statuses.some((status) => status.trim() === "更新中")
-          ? await (
-              (await nameLink.count()) > 0 ? nameLink : row.locator("td").first()
-            ).textContent()
-          : null,
-        statuses,
-      });
-    }
-
-    return summarizeRefreshRows(refreshRows);
-  });
-}
-
-export interface RefreshStatusRow {
-  name: string | null;
-  statuses: string[];
-}
-
-export function summarizeRefreshRows(rows: readonly RefreshStatusRow[]): {
-  incompleteAccounts: string[];
-  remainingCount: number;
-} {
-  const incompleteAccounts: string[] = [];
-  let remainingCount = 0;
-
-  for (const row of rows) {
-    if (!row.statuses.some((status) => status.trim() === "更新中")) {
-      continue;
-    }
-
-    remainingCount++;
-    const accountName = row.name?.trim();
-    if (accountName) {
-      incompleteAccounts.push(accountName);
-    }
-  }
-
-  return { incompleteAccounts, remainingCount };
 }
 
 async function dismissBlockingModal(page: Page): Promise<boolean> {
@@ -265,6 +225,19 @@ async function dismissBlockingModal(page: Page): Promise<boolean> {
   return false;
 }
 
+async function readRefreshBaseline(page: Page): Promise<RegisteredAccounts> {
+  const read = async () => {
+    await navigateToAccountsPage(page);
+    return getRegisteredAccounts(page, { alreadyOnAccountsPage: true, requireLinkedRows: true });
+  };
+  try {
+    return await read();
+  } catch (error) {
+    if (page.isClosed() || !isRetryableAccountsReadError(error)) throw error;
+    return read();
+  }
+}
+
 interface RefreshWaitProgress {
   elapsedSeconds: number;
   incompleteAccounts: string[];
@@ -276,6 +249,7 @@ interface RefreshWaitProgress {
 interface RefreshOptions {
   maxWaitMinutes?: number;
   pollIntervalMs?: number;
+  startedAt?: string;
   onWaiting?: (progress: RefreshWaitProgress) => Promise<void> | void;
 }
 
@@ -339,11 +313,21 @@ export async function prepareRefreshPage(
 export async function clickRefreshButton(
   page: Page,
   options: RefreshOptions = {},
-): Promise<RefreshResult> {
+): Promise<{ result: RefreshResult; registeredAccounts: RegisteredAccounts }> {
   const maxWaitMinutes = options.maxWaitMinutes ?? getMaxWaitMinutes();
   const maxWaitTimeMs = maxWaitMinutes * 60 * 1000;
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+  const startedAt = options.startedAt ? Date.parse(options.startedAt) : Date.now();
   debug("Looking for refresh button...");
+
+  let registeredAccounts = await readRefreshBaseline(page);
+  const observedAt = Date.now();
+  if (registeredAccounts.accounts.length === 0)
+    throw new Error("No registered account rows found before refresh");
+  const targets = refreshTargets(registeredAccounts.accounts, observedAt);
+  const linkedIds = registeredAccounts.accounts
+    .filter((account) => account.type === "自動連携")
+    .map((account) => account.mfId);
 
   await prepareRefreshPage(page);
 
@@ -358,49 +342,52 @@ export async function clickRefreshButton(
     await runRefreshStage("button_click_retry", () => refreshButton.click({ timeout: 5000 }));
   }
 
-  info("Refreshing accounts...");
-
-  // Wait for refresh to start
-  await runRefreshStage("refresh_start_wait", () => page.waitForTimeout(3000));
-
-  // Navigate to accounts page to check update status
-  await navigateToAccountsPage(page);
-
-  info("Waiting for all updates to complete on /accounts page...");
-
   const startTime = Date.now();
+  const deadline = startTime + maxWaitTimeMs;
+  let result = compareRefresh(targets, registeredAccounts.accounts, startedAt, observedAt);
+  if (targets.length === 0) return { result, registeredAccounts };
 
-  while (Date.now() - startTime < maxWaitTimeMs) {
-    const { incompleteAccounts, remainingCount } = await getRefreshStatus(page);
-    const elapsed = Math.round((Date.now() - startTime) / 1000);
-    info(`[${elapsed}s] 残り: ${remainingCount}`);
-
-    await options.onWaiting?.({
-      elapsedSeconds: elapsed,
-      incompleteAccounts,
-      maxWaitMinutes,
-      nextCheckSeconds: Math.round(pollIntervalMs / 1000),
-      remainingCount,
-    });
-
-    if (remainingCount === 0) {
-      info("All updates completed!");
-      return { completed: true, incompleteAccounts: [] };
+  info("Waiting for each account's last update to advance...");
+  await runRefreshStage("refresh_start_wait", () =>
+    page.waitForTimeout(Math.min(3000, maxWaitTimeMs)),
+  );
+  let finalCheck = false;
+  while (Date.now() < deadline) {
+    try {
+      await navigateToAccountsPage(page, { deadline });
+      const timeLeft = deadline - Date.now();
+      if (timeLeft <= 0) break;
+      const sample = await getRegisteredAccounts(page, {
+        alreadyOnAccountsPage: true,
+        deadline,
+        requireLinkedRows: true,
+      });
+      const capturedAt = Date.now();
+      if (capturedAt > deadline) break;
+      const ids = new Set(sample.accounts.map((account) => account.mfId));
+      if (sample.accounts.length > 0 && linkedIds.every((id) => ids.has(id))) {
+        registeredAccounts = sample;
+        result = compareRefresh(targets, registeredAccounts.accounts, startedAt, capturedAt);
+      }
+    } catch (error) {
+      if (page.isClosed() || !isRetryableAccountsReadError(error)) throw error;
     }
-
-    // Wait and navigate to accounts page again to get fresh status
-    // Using goto instead of reload to avoid ERR_ABORTED when frame is detached
-    await page.waitForTimeout(pollIntervalMs);
-    await navigateToAccountsPage(page);
+    const remainingMs = deadline - Date.now();
+    const wait = Math.min(pollIntervalMs, remainingMs);
+    await options.onWaiting?.({
+      elapsedSeconds: Math.round((Date.now() - startTime) / 1000),
+      incompleteAccounts: result.incompleteAccounts,
+      maxWaitMinutes,
+      nextCheckSeconds: Math.max(0, Math.round(wait / 1000)),
+      remainingCount: result.remainingCount,
+    });
+    if (result.completed) return { result, registeredAccounts };
+    if (remainingMs <= 0 || finalCheck) break;
+    finalCheck = wait === remainingMs;
+    // Reserve time for a fresh observation near the deadline.
+    await page.waitForTimeout(finalCheck ? Math.max(0, wait - 5000) : wait);
   }
 
-  // Timeout: get list of accounts still updating
-  const { incompleteAccounts, remainingCount } = await getRefreshStatus(page);
-
-  warn(`Max wait time exceeded. ${incompleteAccounts.length} accounts still updating:`);
-  for (const account of incompleteAccounts) {
-    warn(`  - ${account}`);
-  }
-
-  return { completed: false, incompleteAccounts, remainingCount };
+  warn("Max wait time exceeded. " + result.remainingCount + " accounts did not confirm an update.");
+  return { result, registeredAccounts };
 }

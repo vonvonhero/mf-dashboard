@@ -67,7 +67,7 @@ export async function getScheduledWithdrawalStatus(
     }
     return null;
   });
-  const entries = rows?.length ? parseWithdrawalRows(rows) : undefined;
+  const entries = scheduledWithdrawalEntries(rows);
   if (entries === undefined) return summary;
   return {
     ...(summary ?? { amount: 0, confirmed: false }),
@@ -81,6 +81,17 @@ export async function getScheduledWithdrawalStatus(
 interface WithdrawalRow {
   amount: string | null;
   date: string | null;
+}
+
+/**
+ * 予定額の列見出しがある表を見つけた場合、行が無くても「予定なし」の観測として保存する。
+ * 払い終わって表が空になったときに、前回の予定を残し続けないため。
+ * 表そのものが見つからない場合（null）は、画面の変更と区別できないので観測なしとする。
+ */
+export function scheduledWithdrawalEntries(
+  rows: WithdrawalRow[] | null,
+): ScheduledWithdrawal[] | undefined {
+  return rows === null ? undefined : parseWithdrawalRows(rows);
 }
 
 export function parseWithdrawalRows(rows: WithdrawalRow[]): ScheduledWithdrawal[] | undefined {

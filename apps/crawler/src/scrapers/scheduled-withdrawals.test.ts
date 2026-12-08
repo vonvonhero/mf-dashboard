@@ -3,6 +3,7 @@ import {
   applyScheduledWithdrawals,
   parseScheduledWithdrawalSummary,
   parseWithdrawalRows,
+  scheduledWithdrawalEntries,
 } from "./scheduled-withdrawals.js";
 
 describe("parseScheduledWithdrawalSummary", () => {
@@ -14,6 +15,16 @@ describe("parseScheduledWithdrawalSummary", () => {
     ["利用残高：42,000円", undefined],
   ])("合計見出し %s を解析する", (text, expected) => {
     expect(parseScheduledWithdrawalSummary(text)).toEqual(expected);
+  });
+});
+
+describe("scheduledWithdrawalEntries", () => {
+  it("見出しだけで行が無い表は、予定なしの観測にする", () => {
+    expect(scheduledWithdrawalEntries([])).toEqual([]);
+  });
+
+  it("予定額の表が見つからないときは観測なしにする", () => {
+    expect(scheduledWithdrawalEntries(null)).toBeUndefined();
   });
 });
 

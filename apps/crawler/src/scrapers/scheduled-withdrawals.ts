@@ -92,24 +92,23 @@ export interface WithdrawalTable {
 }
 
 /**
- * 予定額の列見出しがある表が見出し行だけなら、「予定なし」の観測として保存する。
- * 払い終わって表が空になったときに、前回の予定を残し続けないため。
- * 次の場合は画面の変更と区別できないので観測なし（undefined）とし、前回の予定を残す。
- * - 表そのものが見つからない
- * - 明細を読めなかったのに、見出し以外の行がある（thead・tfoot へ移った、TH だけの行など）
- * - 明細が無いのに、合計見出しの予定額が確定した正の額
+ * 予定額の列見出しがある表から、予定の観測を作る。明細が無い・全部「-」や「未定」なら
+ * 「予定なし」の観測（[]）として保存し、払い終わった後に前回の予定を残し続けないようにする。
+ * ただし次の場合は画面の変更と区別できないので観測なし（undefined）とし、前回の予定を残す。
+ * - 表そのものが見つからない、または明細を解析できない
+ * - 予定が空になったのに、明細として読めなかった行がある（thead・tfoot へ移った、TH だけの行など）
+ * - 予定が空になったのに、合計見出しの予定額が確定した正の額
  */
 export function scheduledWithdrawalEntries(
   table: WithdrawalTable | null,
   summary?: ScheduledWithdrawalStatus,
 ): ScheduledWithdrawal[] | undefined {
   if (table === null) return undefined;
-  if (table.rows.length === 0) {
-    if (table.otherRows > 0 || (summary?.confirmed === true && summary.amount > 0))
-      return undefined;
-    return [];
-  }
-  return parseWithdrawalRows(table.rows);
+  const entries = parseWithdrawalRows(table.rows);
+  if (entries === undefined || entries.length > 0) return entries;
+  const unreadRows = table.otherRows - table.rows.length;
+  if (unreadRows > 0 || (summary?.confirmed === true && summary.amount > 0)) return undefined;
+  return [];
 }
 
 export function parseWithdrawalRows(rows: WithdrawalRow[]): ScheduledWithdrawal[] | undefined {

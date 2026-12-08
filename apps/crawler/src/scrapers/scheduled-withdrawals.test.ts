@@ -42,6 +42,14 @@ describe("scheduledWithdrawalEntries", () => {
     ).toBeUndefined();
   });
 
+  it("明細が全部「-」なら予定なしにし、読めない行や確定した正の合計額があれば前回の予定を残す", () => {
+    const dashes = { rows: [{ amount: "-", date: null }], otherRows: 1 };
+    expect(scheduledWithdrawalEntries(dashes)).toEqual([]);
+    expect(scheduledWithdrawalEntries(dashes, { amount: 0, confirmed: true })).toEqual([]);
+    expect(scheduledWithdrawalEntries({ ...dashes, otherRows: 2 })).toBeUndefined();
+    expect(scheduledWithdrawalEntries(dashes, { amount: 42_000, confirmed: true })).toBeUndefined();
+  });
+
   it("明細があれば従来どおり解析する", () => {
     expect(
       scheduledWithdrawalEntries({

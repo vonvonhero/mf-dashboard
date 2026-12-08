@@ -3,6 +3,7 @@ import {
   applyScheduledWithdrawals,
   parseScheduledWithdrawalSummary,
   parseWithdrawalRows,
+  scheduledWithdrawalEntries,
 } from "./scheduled-withdrawals.js";
 
 describe("parseScheduledWithdrawalSummary", () => {
@@ -14,6 +15,48 @@ describe("parseScheduledWithdrawalSummary", () => {
     ["利用残高：42,000円", undefined],
   ])("合計見出し %s を解析する", (text, expected) => {
     expect(parseScheduledWithdrawalSummary(text)).toEqual(expected);
+  });
+});
+
+describe("scheduledWithdrawalEntries", () => {
+  it("見出しだけで行が無い表は、予定なしの観測にする", () => {
+    expect(scheduledWithdrawalEntries({ rows: [], otherRows: 0 })).toEqual([]);
+    expect(
+      scheduledWithdrawalEntries({ rows: [], otherRows: 0 }, { amount: 0, confirmed: true }),
+    ).toEqual([]);
+    expect(
+      scheduledWithdrawalEntries({ rows: [], otherRows: 0 }, { amount: 0, confirmed: false }),
+    ).toEqual([]);
+  });
+
+  it("予定額の表が見つからないときは観測なしにする", () => {
+    expect(scheduledWithdrawalEntries(null)).toBeUndefined();
+  });
+
+  it("明細を読めない行が残る表や、合計額と矛盾する空表では前回の予定を残す", () => {
+    // 明細が thead・tfoot に移った、または TH だけの行になった
+    expect(scheduledWithdrawalEntries({ rows: [], otherRows: 2 })).toBeUndefined();
+    // 合計見出しは確定した正の額なのに、明細が無い
+    expect(
+      scheduledWithdrawalEntries({ rows: [], otherRows: 0 }, { amount: 42_000, confirmed: true }),
+    ).toBeUndefined();
+  });
+
+  it("明細が全部「-」なら予定なしにし、読めない行や確定した正の合計額があれば前回の予定を残す", () => {
+    const dashes = { rows: [{ amount: "-", date: null }], otherRows: 1 };
+    expect(scheduledWithdrawalEntries(dashes)).toEqual([]);
+    expect(scheduledWithdrawalEntries(dashes, { amount: 0, confirmed: true })).toEqual([]);
+    expect(scheduledWithdrawalEntries({ ...dashes, otherRows: 2 })).toBeUndefined();
+    expect(scheduledWithdrawalEntries(dashes, { amount: 42_000, confirmed: true })).toBeUndefined();
+  });
+
+  it("明細があれば従来どおり解析する", () => {
+    expect(
+      scheduledWithdrawalEntries({
+        rows: [{ amount: "-1,000円", date: "2026/12/27" }],
+        otherRows: 2,
+      }),
+    ).toEqual([{ due_date: "2026-12-27", amount_jpy: -1_000 }]);
   });
 });
 

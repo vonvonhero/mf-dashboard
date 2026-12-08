@@ -34,7 +34,7 @@ export async function getScheduledWithdrawalStatus(
   const summary = summaries
     .map(parseScheduledWithdrawalSummary)
     .find((status) => status !== undefined);
-  const rows = await page.locator("table").evaluateAll((tables) => {
+  const table = await page.locator("table").evaluateAll((tables) => {
     for (const table of tables as HTMLTableElement[]) {
       const amountHeading = /^(?:次回)?引き?落と?し?予定額$/u;
       const header = Array.from(table.rows).find((row) =>
@@ -53,7 +53,7 @@ export async function getScheduledWithdrawalStatus(
         },
       );
       const body = Array.from(table.tBodies).flatMap((group) => Array.from(group.rows));
-      return body
+      const rows = body
         .filter(
           (row) => row !== header && Array.from(row.cells).some((cell) => cell.tagName === "TD"),
         )
@@ -64,10 +64,12 @@ export async function getScheduledWithdrawalStatus(
           ]);
           return { amount: cells[columns[0]!] ?? null, date: cells[columns[1]!] ?? null };
         });
+      // 見出し以外の行の数（thead・tfoot・TH だけの行を含む）。空表かどうかの判定に使う
+      return { rows, otherRows: Array.from(table.rows).filter((row) => row !== header).length };
     }
     return null;
   });
-  const entries = rows?.length ? parseWithdrawalRows(rows) : undefined;
+  const entries = scheduledWithdrawalEntries(table, summary);
   if (entries === undefined) return summary;
   return {
     ...(summary ?? { amount: 0, confirmed: false }),
@@ -81,6 +83,32 @@ export async function getScheduledWithdrawalStatus(
 interface WithdrawalRow {
   amount: string | null;
   date: string | null;
+}
+
+export interface WithdrawalTable {
+  rows: WithdrawalRow[];
+  /** 見出し以外の行の数（読み取れなかった行も数える） */
+  otherRows: number;
+}
+
+/**
+ * 予定額の列見出しがある表から、予定の観測を作る。明細が無い・全部「-」や「未定」なら
+ * 「予定なし」の観測（[]）として保存し、払い終わった後に前回の予定を残し続けないようにする。
+ * ただし次の場合は画面の変更と区別できないので観測なし（undefined）とし、前回の予定を残す。
+ * - 表そのものが見つからない、または明細を解析できない
+ * - 予定が空になったのに、明細として読めなかった行がある（thead・tfoot へ移った、TH だけの行など）
+ * - 予定が空になったのに、合計見出しの予定額が確定した正の額
+ */
+export function scheduledWithdrawalEntries(
+  table: WithdrawalTable | null,
+  summary?: ScheduledWithdrawalStatus,
+): ScheduledWithdrawal[] | undefined {
+  if (table === null) return undefined;
+  const entries = parseWithdrawalRows(table.rows);
+  if (entries === undefined || entries.length > 0) return entries;
+  const unreadRows = table.otherRows - table.rows.length;
+  if (unreadRows > 0 || (summary?.confirmed === true && summary.amount > 0)) return undefined;
+  return [];
 }
 
 export function parseWithdrawalRows(rows: WithdrawalRow[]): ScheduledWithdrawal[] | undefined {

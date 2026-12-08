@@ -3,9 +3,12 @@ import type { AccountStatus, RefreshEvidence, RefreshResult } from "@mf-dashboar
 import { convertToIsoDate } from "@mf-dashboard/db/utils";
 import type { CrawlerRunRefreshEvidence } from "../crawler-run-state.js";
 
-// Fails to compile if the run-state copy drifts from the database type in either direction.
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const evidenceShapeMatches: Same<CrawlerRunRefreshEvidence, RefreshEvidence> = true;
+// Fails to compile if the run-state copy drifts from the database type. Mutual assignability is
+// not enough: it accepts an added optional key or a readonly modifier. TypeScript's identity check
+// compares keys, optionality and modifiers recursively (cases in refresh-evidence-type.test.ts).
+export type IdenticalTypes<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const evidenceShapeMatches: IdenticalTypes<CrawlerRunRefreshEvidence, RefreshEvidence> = true;
 void evidenceShapeMatches;
 
 function lastUpdate(text: string | undefined, observedAt: number): number | null {

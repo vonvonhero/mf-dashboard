@@ -1,6 +1,12 @@
 import { getJstDateParts } from "@mf-dashboard/date-utils";
 import type { AccountStatus, RefreshEvidence, RefreshResult } from "@mf-dashboard/db/types";
 import { convertToIsoDate } from "@mf-dashboard/db/utils";
+import type { CrawlerRunRefreshEvidence } from "../crawler-run-state.js";
+
+// Fails to compile if the run-state copy drifts from the database type in either direction.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const evidenceShapeMatches: Same<CrawlerRunRefreshEvidence, RefreshEvidence> = true;
+void evidenceShapeMatches;
 
 function lastUpdate(text: string | undefined, observedAt: number): number | null {
   const raw = text?.trim();
@@ -18,14 +24,21 @@ function lastUpdate(text: string | undefined, observedAt: number): number | null
     }
     if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(local)) return null;
     const timestamp = Date.parse(`${local}+09:00`);
-    if (!Number.isFinite(timestamp) || new Date(timestamp + 9 * 3600_000).toISOString().slice(0, 19) !== local) return null;
+    if (
+      !Number.isFinite(timestamp) ||
+      new Date(timestamp + 9 * 3600_000).toISOString().slice(0, 19) !== local
+    )
+      return null;
     return timestamp;
   };
   const timestamp = parse(today.year);
   if (timestamp === null || timestamp <= observedAt) return timestamp;
   // M/D has no year. A date ahead of today can refer to last year.
   const shortDate = /^(\d{1,2})\/(\d{1,2})\s/.exec(raw);
-  if (shortDate && Number(shortDate[1]) * 100 + Number(shortDate[2]) > today.month * 100 + today.day) {
+  if (
+    shortDate &&
+    Number(shortDate[1]) * 100 + Number(shortDate[2]) > today.month * 100 + today.day
+  ) {
     return parse(today.year - 1);
   }
   return null;
@@ -39,18 +52,23 @@ interface RefreshTarget {
 
 export function refreshTargets(accounts: AccountStatus[], observedAt: number): RefreshTarget[] {
   const linked = accounts.filter((account) => account.type === "自動連携");
-  if (linked.length === 0 || linked.every((account) => account.status === "unknown")
-      || linked.some((account) => !account.url || account.mfId.startsWith("manual-"))
-      || new Set(linked.map((account) => account.mfId)).size !== linked.length) {
+  if (
+    linked.length === 0 ||
+    linked.every((account) => account.status === "unknown") ||
+    linked.some((account) => !account.url || account.mfId.startsWith("manual-")) ||
+    new Set(linked.map((account) => account.mfId)).size !== linked.length
+  ) {
     throw new Error("Could not verify the linked accounts before the refresh");
   }
   // An unreadable status (unknown) is not one of the agreed exclusions (error, OTP, suspended, notice).
   // Keep it as a target so it cannot silently leave the check or make an empty set look complete.
-  return linked.filter((account) => account.status === "ok" || account.status === "unknown").map((account) => ({
-    mfId: account.mfId,
-    name: account.name,
-    lastUpdated: lastUpdate(account.lastUpdated, observedAt),
-  }));
+  return linked
+    .filter((account) => account.status === "ok" || account.status === "unknown")
+    .map((account) => ({
+      mfId: account.mfId,
+      name: account.name,
+      lastUpdated: lastUpdate(account.lastUpdated, observedAt),
+    }));
 }
 
 export function compareRefresh(
@@ -60,15 +78,18 @@ export function compareRefresh(
   observedAt: number,
 ): RefreshResult & { evidence: RefreshEvidence; remainingCount: number } {
   const observed = new Map(accounts.map((account) => [account.mfId, account]));
-  const iso = (time: number | null) => time === null ? null : new Date(time).toISOString();
+  const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
   const rows = targets.map((target) => {
     const text = observed.get(target.mfId)?.lastUpdated;
     const value = lastUpdate(text, observedAt);
     const advanced = value !== null && (target.lastUpdated === null || value > target.lastUpdated);
     // A changed minute on the baseline read after job start can prove an update in the start minute.
-    const updated = advanced && (value > startedAt || (target.lastUpdated !== null
-      && !/:\d{2}:\d{2}$/.test(text?.trim() ?? "")
-      && value === Math.floor(startedAt / 60000) * 60000));
+    const updated =
+      advanced &&
+      (value > startedAt ||
+        (target.lastUpdated !== null &&
+          !/:\d{2}:\d{2}$/.test(text?.trim() ?? "") &&
+          value === Math.floor(startedAt / 60000) * 60000));
     return {
       name: target.name,
       beforeLastUpdatedAt: iso(target.lastUpdated),
@@ -81,6 +102,10 @@ export function compareRefresh(
     completed: incompleteAccounts.length === 0,
     incompleteAccounts,
     remainingCount: incompleteAccounts.length,
-    evidence: { startedAt: new Date(startedAt).toISOString(), accountsObservedAt: new Date(observedAt).toISOString(), accounts: rows },
+    evidence: {
+      startedAt: new Date(startedAt).toISOString(),
+      accountsObservedAt: new Date(observedAt).toISOString(),
+      accounts: rows,
+    },
   };
 }

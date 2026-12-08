@@ -11,7 +11,10 @@ import {
   type CrawlerRunTimelineItem,
 } from "./crawler-run-state.js";
 
-export type CrawlerStepMetadata = Record<string, string | number | string[] | RefreshEvidence | undefined>;
+export type CrawlerStepMetadata = Record<
+  string,
+  string | number | string[] | RefreshEvidence | undefined
+>;
 export type CrawlerReason = CrawlerRunReason;
 
 export interface CrawlerCurrentStep {
@@ -75,8 +78,11 @@ function toStepDetails(
           incompleteAccounts: Array.isArray(metadata.incompleteAccounts)
             ? metadata.incompleteAccounts
             : [],
-          ...(metadata.evidence && typeof metadata.evidence === "object" && !Array.isArray(metadata.evidence)
-            ? { evidence: metadata.evidence } : {}),
+          ...(metadata.evidence &&
+          typeof metadata.evidence === "object" &&
+          !Array.isArray(metadata.evidence)
+            ? { evidence: metadata.evidence }
+            : {}),
         },
       };
     case "group_data":

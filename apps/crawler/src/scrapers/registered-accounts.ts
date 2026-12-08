@@ -20,7 +20,10 @@ export async function getRegisteredAccounts(
 
     await checkpoint("table_wait");
     const tables = page.locator("#account-table");
-    const linkedRows = tables.nth(1).locator("tbody tr:has(td)").or(tables.locator("tr:has(td.account-status)"));
+    const linkedRows = tables
+      .nth(1)
+      .locator("tbody tr:has(td)")
+      .or(tables.locator("tr:has(td.account-status)"));
     const ready = requireLinkedRows ? linkedRows.first() : tables.first();
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) throw new Error("Registered accounts Timeout");
@@ -29,26 +32,34 @@ export async function getRegisteredAccounts(
     await checkpoint("row_read");
     // Read the displayed table in one DOM snapshot to keep row identities, amounts,
     // and timestamps together when the service replaces the table during an update.
-    const rows = await tables.evaluateAll((elements) => elements.flatMap((table, index) =>
-      Array.from(table.querySelectorAll("tbody tr"), (row) => {
-        const cells = row.querySelectorAll("td");
-        const statusCells = Array.from(row.querySelectorAll("td.account-status"));
-        return {
-          autoLinked: index !== 0 || statusCells.length !== 0,
-          name: cells[0]?.textContent ?? "",
-          amount: cells[1]?.textContent ?? "",
-          date: cells[2]?.textContent ?? "",
-          status: [...new Set([cells[3], ...statusCells])].map((cell) => cell?.textContent ?? "").join(" "),
-          link: cells[0]?.querySelector("a[href*='/accounts/show']")?.getAttribute("href")
-            || row.querySelector("a[href*='/accounts/edit/']")?.getAttribute("href")
-            || row.querySelector("form[action*='/accounts/edit/']")?.getAttribute("action")
-            || "",
-        };
-      }),
-    ));
+    const rows = await tables.evaluateAll((elements) =>
+      elements.flatMap((table, index) =>
+        Array.from(table.querySelectorAll("tbody tr"), (row) => {
+          const cells = row.querySelectorAll("td");
+          const statusCells = Array.from(row.querySelectorAll("td.account-status"));
+          return {
+            autoLinked: index !== 0 || statusCells.length !== 0,
+            name: cells[0]?.textContent ?? "",
+            amount: cells[1]?.textContent ?? "",
+            date: cells[2]?.textContent ?? "",
+            status: [...new Set([cells[3], ...statusCells])]
+              .map((cell) => cell?.textContent ?? "")
+              .join(" "),
+            link:
+              cells[0]?.querySelector("a[href*='/accounts/show']")?.getAttribute("href") ||
+              row.querySelector("a[href*='/accounts/edit/']")?.getAttribute("href") ||
+              row.querySelector("form[action*='/accounts/edit/']")?.getAttribute("action") ||
+              "",
+          };
+        }),
+      ),
+    );
     const accounts: AccountStatus[] = [];
     for (const row of rows) {
-      const name = row.name.trim().split(/[\n\r]/)[0].trim();
+      const name = row.name
+        .trim()
+        .split(/[\n\r]/)[0]
+        .trim();
       if (!name || name === "登録名" || name === "金融機関") continue;
 
       let status: AccountStatus["status"] = row.autoLinked ? "unknown" : "ok";
@@ -60,7 +71,8 @@ export async function getRegisteredAccounts(
       else if (message) status = "error";
 
       const lastUpdated = row.date.match(/\(([^)]+)\)/)?.[1] ?? row.date.trim();
-      const mfId = row.link.match(/\/accounts\/(?:show(?:_manual)?|edit)\/([^/?]+)/)?.[1] ?? ("manual-" + name);
+      const mfId =
+        row.link.match(/\/accounts\/(?:show(?:_manual)?|edit)\/([^/?]+)/)?.[1] ?? "manual-" + name;
       accounts.push({
         mfId,
         name,

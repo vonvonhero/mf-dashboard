@@ -3,13 +3,13 @@ import type { Page } from "playwright";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { info } from "../logger.js";
 import { runRefreshStage } from "./refresh-diagnostics.js";
+import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
 import {
   clickRefreshButton,
   getMaxWaitMinutes,
   navigateToAccountsPage,
   prepareRefreshPage,
 } from "./refresh.js";
-import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
 import { getRegisteredAccounts } from "./registered-accounts.js";
 
 vi.mock("./registered-accounts.js", () => ({ getRegisteredAccounts: vi.fn() }));
@@ -287,9 +287,18 @@ describe("prepareRefreshPage", () => {
 
 describe("clickRefreshButton", () => {
   const started = new Date("2026-12-01T21:33:10.000Z");
-  const linked = (mfId: string, lastUpdated: string, status: AccountStatus["status"] = "ok"): AccountStatus => ({
-    mfId, name: "Institution " + mfId, status, lastUpdated, type: "自動連携",
-    url: "/accounts/show/" + mfId, totalAssets: 0,
+  const linked = (
+    mfId: string,
+    lastUpdated: string,
+    status: AccountStatus["status"] = "ok",
+  ): AccountStatus => ({
+    mfId,
+    name: "Institution " + mfId,
+    status,
+    lastUpdated,
+    type: "自動連携",
+    url: "/accounts/show/" + mfId,
+    totalAssets: 0,
   });
 
   test("口座一覧が空でも、正常口座の更新時刻が進むまで1回のクリックで待つ", async () => {
@@ -297,17 +306,31 @@ describe("clickRefreshButton", () => {
     vi.setSystemTime(started);
     const before = linked("a", "12/01 06:33");
     const after = linked("a", "12/02 06:35");
-    vi.mocked(getRegisteredAccounts).mockResolvedValueOnce({ accounts: [before] })
-      .mockResolvedValueOnce({ accounts: [] }).mockResolvedValueOnce({ accounts: [before] })
+    vi.mocked(getRegisteredAccounts)
+      .mockResolvedValueOnce({ accounts: [before] })
+      .mockResolvedValueOnce({ accounts: [] })
+      .mockResolvedValueOnce({ accounts: [before] })
       .mockResolvedValueOnce({ accounts: [after] });
     const { page, button } = preparationPage();
-    page.waitForTimeout = vi.fn(async (ms) => { vi.setSystemTime(Date.now() + ms); });
+    page.waitForTimeout = vi.fn(async (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+    });
     const onWaiting = vi.fn();
 
     await expect(clickRefreshButton(page, { onWaiting })).resolves.toMatchObject({
-      result: { completed: true, remainingCount: 0, evidence: { accounts: [
-        { updated: true, beforeLastUpdatedAt: "2026-11-30T21:33:00.000Z", importLastUpdatedAt: "2026-12-01T21:35:00.000Z" },
-      ] } },
+      result: {
+        completed: true,
+        remainingCount: 0,
+        evidence: {
+          accounts: [
+            {
+              updated: true,
+              beforeLastUpdatedAt: "2026-11-30T21:33:00.000Z",
+              importLastUpdatedAt: "2026-12-01T21:35:00.000Z",
+            },
+          ],
+        },
+      },
       registeredAccounts: { accounts: [after] },
     });
     expect(onWaiting.mock.calls.map(([progress]) => progress.remainingCount)).toEqual([1, 1, 0]);
@@ -318,15 +341,24 @@ describe("clickRefreshButton", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(started);
     const accounts = [linked("a", "12/01 06:33"), linked("b", "12/01 06:33", "suspended")];
-    vi.mocked(getRegisteredAccounts).mockResolvedValueOnce({ accounts }).mockResolvedValue({ accounts: [] });
+    vi.mocked(getRegisteredAccounts)
+      .mockResolvedValueOnce({ accounts })
+      .mockResolvedValue({ accounts: [] });
     const { page, button } = preparationPage();
-    page.waitForTimeout = vi.fn(async (ms) => { vi.setSystemTime(Date.now() + ms); });
+    page.waitForTimeout = vi.fn(async (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+    });
     const out = await clickRefreshButton(page, { maxWaitMinutes: 20, pollIntervalMs: 60000 });
     expect(Date.now() - started.getTime()).toBeLessThanOrEqual(20 * 60000);
     expect(out).toMatchObject({
-      result: { completed: false, remainingCount: 1, incompleteAccounts: ["Institution a"], evidence: { accounts: [
-        { updated: false, importLastUpdatedAt: "2026-11-30T21:33:00.000Z" },
-      ] } },
+      result: {
+        completed: false,
+        remainingCount: 1,
+        incompleteAccounts: ["Institution a"],
+        evidence: {
+          accounts: [{ updated: false, importLastUpdatedAt: "2026-11-30T21:33:00.000Z" }],
+        },
+      },
       registeredAccounts: { accounts },
     });
     expect(button.click).toHaveBeenCalledOnce();
@@ -338,9 +370,15 @@ describe("clickRefreshButton", () => {
     const blocked = linked("c", "12/01 06:33", "error");
     const start = started.getTime();
     const targets = refreshTargets([old, sameMinute, blocked], start);
-    const result = compareRefresh(targets, [linked("a", "12/02 06:33"), sameMinute, blocked], start, start + 1000);
+    const result = compareRefresh(
+      targets,
+      [linked("a", "12/02 06:33"), sameMinute, blocked],
+      start,
+      start + 1000,
+    );
     expect(result.evidence.accounts.map(({ name, updated }) => [name, updated])).toEqual([
-      ["Institution a", true], ["Institution b", false],
+      ["Institution a", true],
+      ["Institution b", false],
     ]);
   });
 
@@ -351,7 +389,11 @@ describe("clickRefreshButton", () => {
     const targets = refreshTargets([blocked, unreadable], start);
     expect(targets.map((target) => target.name)).toEqual(["Institution b"]);
     const stuck = compareRefresh(targets, [blocked, unreadable], start, start + 1000);
-    expect(stuck).toMatchObject({ completed: false, remainingCount: 1, incompleteAccounts: ["Institution b"] });
+    expect(stuck).toMatchObject({
+      completed: false,
+      remainingCount: 1,
+      incompleteAccounts: ["Institution b"],
+    });
     const mixed = refreshTargets([linked("c", "12/01 06:33"), unreadable], start);
     expect(mixed.map((target) => target.name)).toEqual(["Institution c", "Institution b"]);
   });
@@ -395,7 +437,9 @@ describe("clickRefreshButton", () => {
       })),
     } as unknown as Page;
 
-    vi.mocked(getRegisteredAccounts).mockResolvedValue({ accounts: [linked("a", "12/01 06:33", "error")] });
+    vi.mocked(getRegisteredAccounts).mockResolvedValue({
+      accounts: [linked("a", "12/01 06:33", "error")],
+    });
     const { result } = await clickRefreshButton(page);
 
     expect(clicks).toEqual(["close", "refresh"]);

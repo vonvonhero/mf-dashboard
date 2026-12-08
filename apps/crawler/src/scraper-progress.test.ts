@@ -220,7 +220,9 @@ describe("scraper progress", () => {
     vi.mocked(getData).mockRejectedValueOnce(new Error("request failed"));
 
     await expect(
-      scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress, { skipRefresh: step === "registered_accounts" }),
+      scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress, {
+        skipRefresh: step === "registered_accounts",
+      }),
     ).rejects.toThrow("request failed");
 
     expect(progress.getState().timeline).toContainEqual(
@@ -259,7 +261,10 @@ describe("scraper progress", () => {
         nextCheckSeconds: 30,
         remainingCount: 1,
       });
-      return { result: { completed: true, incompleteAccounts: [] }, registeredAccounts: { accounts: [] } };
+      return {
+        result: { completed: true, incompleteAccounts: [] },
+        registeredAccounts: { accounts: [] },
+      };
     });
 
     await scrapeAllGroups({} as Parameters<typeof scrapeAllGroups>[0], progress);

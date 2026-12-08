@@ -353,7 +353,7 @@ export async function scrape(page: Page, options: ScrapeOptions = {}): Promise<S
   const cashFlow = await getCashFlow(page);
   const liabilities = await getLiabilities(page);
   const assetHistory = await getAssetHistory(page);
-  const originalRegisteredAccounts = refreshedAccounts ?? await getRegisteredAccounts(page);
+  const originalRegisteredAccounts = refreshedAccounts ?? (await getRegisteredAccounts(page));
   const { portfolio, registeredAccounts } = await getPortfolioWithScheduledWithdrawals(
     page,
     originalRegisteredAccounts,

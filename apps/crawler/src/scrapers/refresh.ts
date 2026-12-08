@@ -5,9 +5,9 @@ import type { Page } from "playwright";
 import { safeErrorDetails, writeCrawlerDiagnostic } from "../auth/diagnostics.js";
 import { debug, info, warn } from "../logger.js";
 import { withAccountsPageDiagnostics } from "./accounts-diagnostics.js";
+import { runRefreshStage } from "./refresh-diagnostics.js";
 import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
 import { getRegisteredAccounts } from "./registered-accounts.js";
-import { runRefreshStage } from "./refresh-diagnostics.js";
 
 const DEFAULT_MAX_WAIT_MINUTES = 20;
 const POLL_INTERVAL_MS = 60000; // 60 seconds
@@ -30,8 +30,10 @@ function isRetryableNavigationError(error: unknown): boolean {
 }
 
 function isRetryableAccountsReadError(error: unknown): boolean {
-  return isRetryableNavigationError(error)
-    || ["execution_context_destroyed", "frame_detached"].includes(safeErrorDetails(error).failure_kind);
+  return (
+    isRetryableNavigationError(error) ||
+    ["execution_context_destroyed", "frame_detached"].includes(safeErrorDetails(error).failure_kind)
+  );
 }
 
 export async function navigateToAccountsPage(
@@ -79,8 +81,9 @@ export async function navigateToAccountsPage(
         throw err;
       }
 
-      const retryable = isRetryableNavigationError(err)
-        && (options.deadline ?? Infinity) - Date.now() > retryDelayMs;
+      const retryable =
+        isRetryableNavigationError(err) &&
+        (options.deadline ?? Infinity) - Date.now() > retryDelayMs;
       if (!retryable || attempt === MAX_RETRIES) {
         logDecision("stop", retryable ? "attempts_exhausted" : "error_not_retryable");
         throw err;
@@ -319,10 +322,12 @@ export async function clickRefreshButton(
 
   let registeredAccounts = await readRefreshBaseline(page);
   const observedAt = Date.now();
-  if (registeredAccounts.accounts.length === 0) throw new Error("No registered account rows found before refresh");
+  if (registeredAccounts.accounts.length === 0)
+    throw new Error("No registered account rows found before refresh");
   const targets = refreshTargets(registeredAccounts.accounts, observedAt);
   const linkedIds = registeredAccounts.accounts
-    .filter((account) => account.type === "自動連携").map((account) => account.mfId);
+    .filter((account) => account.type === "自動連携")
+    .map((account) => account.mfId);
 
   await prepareRefreshPage(page);
 
@@ -343,7 +348,9 @@ export async function clickRefreshButton(
   if (targets.length === 0) return { result, registeredAccounts };
 
   info("Waiting for each account's last update to advance...");
-  await runRefreshStage("refresh_start_wait", () => page.waitForTimeout(Math.min(3000, maxWaitTimeMs)));
+  await runRefreshStage("refresh_start_wait", () =>
+    page.waitForTimeout(Math.min(3000, maxWaitTimeMs)),
+  );
   let finalCheck = false;
   while (Date.now() < deadline) {
     try {

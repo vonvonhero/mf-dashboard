@@ -44,11 +44,16 @@ describe("accounts page structure", () => {
       expect(structure.rowsWithAccountReference).toBe(structure.rowCount);
       expect(structure.rowsWithStatus).toBe(structure.rowCount);
       expect(structure.rowsWithDateCell).toBe(structure.rowCount);
-      const data = await getRegisteredAccounts(page, { alreadyOnAccountsPage: true, requireLinkedRows: true });
+      const data = await getRegisteredAccounts(page, {
+        alreadyOnAccountsPage: true,
+        requireLinkedRows: true,
+      });
       const linked = data.accounts.filter((account) => account.type === "自動連携");
       // Linked rows can render a status in the fourth cell without the account-status class.
       expect(linked.length).toBeGreaterThanOrEqual(structure.rowCount);
-      expect(linked.every((account) => Boolean(account.url) && !account.mfId.startsWith("manual-"))).toBe(true);
+      expect(
+        linked.every((account) => Boolean(account.url) && !account.mfId.startsWith("manual-")),
+      ).toBe(true);
       expect(linked.every((account) => account.status !== "unknown")).toBe(true);
       expect(new Set(linked.map((account) => account.mfId)).size).toBe(linked.length);
       expect(linked.some((account) => /\d{1,2}:\d{2}/.test(account.lastUpdated))).toBe(true);

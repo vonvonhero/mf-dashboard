@@ -6,7 +6,7 @@ import { safeErrorDetails, writeCrawlerDiagnostic } from "../auth/diagnostics.js
 import { debug, info, warn } from "../logger.js";
 import { withAccountsPageDiagnostics } from "./accounts-diagnostics.js";
 import { runRefreshStage } from "./refresh-diagnostics.js";
-import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
+import { compareRefresh, getRefreshWaitExclusions, refreshTargets } from "./refresh-evidence.js";
 import { getRegisteredAccounts } from "./registered-accounts.js";
 
 const DEFAULT_MAX_WAIT_MINUTES = 20;
@@ -248,6 +248,8 @@ interface RefreshWaitProgress {
 
 interface RefreshOptions {
   maxWaitMinutes?: number;
+  /** Account names not to wait for (default: REFRESH_WAIT_EXCLUDE) */
+  waitExclusions?: readonly string[];
   pollIntervalMs?: number;
   startedAt?: string;
   onWaiting?: (progress: RefreshWaitProgress) => Promise<void> | void;
@@ -324,7 +326,14 @@ export async function clickRefreshButton(
   const observedAt = Date.now();
   if (registeredAccounts.accounts.length === 0)
     throw new Error("No registered account rows found before refresh");
-  const targets = refreshTargets(registeredAccounts.accounts, observedAt);
+  const waitExclusions = options.waitExclusions ?? getRefreshWaitExclusions();
+  const targets = refreshTargets(registeredAccounts.accounts, observedAt, waitExclusions);
+  if (waitExclusions.length > 0) {
+    // Counts only: the evidence does not carry excluded accounts yet (follow-up).
+    const excluded =
+      refreshTargets(registeredAccounts.accounts, observedAt).length - targets.length;
+    info(`Not waiting for ${excluded} account(s) listed in REFRESH_WAIT_EXCLUDE`);
+  }
   const linkedIds = registeredAccounts.accounts
     .filter((account) => account.type === "自動連携")
     .map((account) => account.mfId);

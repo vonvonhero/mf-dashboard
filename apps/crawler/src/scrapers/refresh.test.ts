@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { info } from "../logger.js";
 import { runRefreshStage } from "./refresh-diagnostics.js";
-import { compareRefresh, refreshTargets } from "./refresh-evidence.js";
+import { compareRefresh, getRefreshWaitExclusions, refreshTargets } from "./refresh-evidence.js";
 import {
   clickRefreshButton,
   getMaxWaitMinutes,
@@ -427,6 +427,20 @@ describe("clickRefreshButton", () => {
       }
     },
   );
+
+  test("REFRESH_WAIT_EXCLUDE の口座は待たない。読めない表の確認は外さない", () => {
+    expect(
+      getRefreshWaitExclusions({ REFRESH_WAIT_EXCLUDE: " モバイルPASMO, IIJmio、x ," }),
+    ).toEqual(["モバイルPASMO", "IIJmio", "x"]);
+    expect(getRefreshWaitExclusions({})).toEqual([]);
+    const start = started.getTime();
+    const accounts = [linked("a", "12/01 06:33"), linked("b", "11/03 06:46")];
+    expect(refreshTargets(accounts, start, ["Institution b"]).map((t) => t.mfId)).toEqual(["a"]);
+    expect(refreshTargets(accounts, start, ["Institution a", "Institution b"])).toEqual([]);
+    expect(() =>
+      refreshTargets([linked("a", "12/01 06:33", "unknown")], start, ["Institution a"]),
+    ).toThrow("Could not verify");
+  });
 
   test("基準の時点で更新中かつ時刻が進んでいた口座は、正常になれば時刻が同じでも完了にする", () => {
     const start = started.getTime(); // 06:33:10 JST

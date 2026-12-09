@@ -55,7 +55,23 @@ interface RefreshTarget {
   updatingAtStart: boolean;
 }
 
-export function refreshTargets(accounts: AccountStatus[], observedAt: number): RefreshTarget[] {
+/**
+ * Account names (registered names, comma-separated) the refresh should not wait for, from
+ * REFRESH_WAIT_EXCLUDE. For accounts the bulk refresh never moves, such as モバイルPASMO, which
+ * needs a manual update in the app. They are still read and imported; only the wait skips them.
+ */
+export function getRefreshWaitExclusions(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.REFRESH_WAIT_EXCLUDE ?? "")
+    .split(/[,、]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+}
+
+export function refreshTargets(
+  accounts: AccountStatus[],
+  observedAt: number,
+  excluded: readonly string[] = [],
+): RefreshTarget[] {
   const linked = accounts.filter((account) => account.type === "自動連携");
   if (
     linked.length === 0 ||
@@ -70,11 +86,14 @@ export function refreshTargets(accounts: AccountStatus[], observedAt: number): R
   // "updating" is the account MoneyForward is refreshing right now (it starts refreshing on login,
   // before our click). It is exactly what we must wait for; excluding it emptied the targets and
   // ended the wait right after the click (2026-12-08/09).
+  // Configured exclusions are applied only after the checks above, so they cannot hide a page
+  // that failed to read.
   return linked
     .filter(
       (account) =>
         account.status === "ok" || account.status === "unknown" || account.status === "updating",
     )
+    .filter((account) => !excluded.includes(account.name))
     .map((account) => ({
       mfId: account.mfId,
       name: account.name,

@@ -202,34 +202,13 @@ export async function seedAssetHistory({
 
       for (let i = 0; i < groupDailyData.length; i++) {
         const { date, total } = groupDailyData[i]!;
-        const change = total - prevTotal;
         const ts = now();
-
-        const ahResult = await tx
-          .insert(schema.assetHistory)
-          .values({
-            groupId,
-            date,
-            totalAssets: total,
-            change,
-            createdAt: ts,
-            updatedAt: ts,
-          })
-          .returning({ id: schema.assetHistory.id })
-          .get();
-        const ahId = ahResult!.id;
-
-        const insertCategory = async (categoryName: string, amount: number) => {
-          await tx
-            .insert(schema.assetHistoryCategories)
-            .values({
-              assetHistoryId: ahId,
-              categoryName,
-              amount,
-              createdAt: ts,
-              updatedAt: ts,
-            })
-            .run();
+        // Categories are decided first; the residual category is clamped at 0, so when the generated
+        // total runs below the other categories (a long range back-projects old months below zero),
+        // the stored total follows the categories to keep both consistent.
+        const categories: [string, number][] = [];
+        const insertCategory = (categoryName: string, amount: number) => {
+          categories.push([categoryName, amount]);
         };
 
         if (groupId === GROUP_ID) {
@@ -307,7 +286,35 @@ export async function seedAssetHistory({
           if (point > 0) await insertCategory("ポイント", point);
         }
 
-        prevTotal = total;
+        const stored = categories.length
+          ? categories.reduce((sum, [, amount]) => sum + amount, 0)
+          : total;
+        const ahResult = await tx
+          .insert(schema.assetHistory)
+          .values({
+            groupId,
+            date,
+            totalAssets: stored,
+            change: i === 0 ? 0 : stored - prevTotal,
+            createdAt: ts,
+            updatedAt: ts,
+          })
+          .returning({ id: schema.assetHistory.id })
+          .get();
+        for (const [categoryName, amount] of categories) {
+          await tx
+            .insert(schema.assetHistoryCategories)
+            .values({
+              assetHistoryId: ahResult!.id,
+              categoryName,
+              amount,
+              createdAt: ts,
+              updatedAt: ts,
+            })
+            .run();
+        }
+
+        prevTotal = stored;
       }
     }
   });

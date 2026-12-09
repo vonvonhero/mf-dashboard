@@ -381,7 +381,7 @@ export async function clickRefreshButton(
       nextCheckSeconds: Math.max(0, Math.round(wait / 1000)),
       remainingCount: result.remainingCount,
     });
-    if (result.completed) return { result, registeredAccounts };
+    if (result.remainingCount === 0) return { result, registeredAccounts };
     if (remainingMs <= 0 || finalCheck) break;
     finalCheck = wait === remainingMs;
     // Reserve time for a fresh observation near the deadline.

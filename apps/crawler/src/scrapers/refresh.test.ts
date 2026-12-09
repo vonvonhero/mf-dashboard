@@ -428,6 +428,29 @@ describe("clickRefreshButton", () => {
     },
   );
 
+  test("基準の時点で更新中かつ時刻が進んでいた口座は、正常になれば時刻が同じでも完了にする", () => {
+    const start = started.getTime(); // 06:33:10 JST
+    for (const time of ["12/02 06:34", "12/02 06:33"]) {
+      const targets = refreshTargets([linked("a", time, "updating")], start);
+      expect(
+        compareRefresh(targets, [linked("a", time, "updating")], start, start + 60000),
+      ).toMatchObject({
+        completed: false,
+      });
+      expect(compareRefresh(targets, [linked("a", time)], start, start + 60000)).toMatchObject({
+        completed: true,
+        incompleteAccounts: [],
+      });
+    }
+    // An old time stays incomplete even after the status returns to normal.
+    const stale = refreshTargets([linked("b", "12/01 06:33", "updating")], start);
+    expect(compareRefresh(stale, [linked("b", "12/01 06:33")], start, start + 60000)).toMatchObject(
+      {
+        completed: false,
+      },
+    );
+  });
+
   test("開始分内の更新は開始後に採った基準値から前進した場合だけ認める", () => {
     const old = linked("a", "12/01 06:33");
     const sameMinute = linked("b", "12/02 06:33");

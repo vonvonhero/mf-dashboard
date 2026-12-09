@@ -51,6 +51,8 @@ interface RefreshTarget {
   mfId: string;
   name: string;
   lastUpdated: number | null;
+  /** The baseline already showed 更新中: its time may have moved before our read. */
+  updatingAtStart: boolean;
 }
 
 export function refreshTargets(accounts: AccountStatus[], observedAt: number): RefreshTarget[] {
@@ -77,6 +79,7 @@ export function refreshTargets(accounts: AccountStatus[], observedAt: number): R
       mfId: account.mfId,
       name: account.name,
       lastUpdated: lastUpdate(account.lastUpdated, observedAt),
+      updatingAtStart: account.status === "updating",
     }));
 }
 
@@ -96,15 +99,19 @@ export function compareRefresh(
     // A changed minute on the baseline read after job start can prove an update in the start minute.
     // Only an account that now reads as normal (or unreadable) can count: one still updating has not
     // finished, and one that ended in an error or was suspended did not refresh, whatever its time says.
-    const updated =
+    const minuteOnly = !/:\d{2}:\d{2}$/.test(text?.trim() ?? "");
+    const inStartMinute =
+      value !== null && minuteOnly && value === Math.floor(startedAt / 60000) * 60000;
+    const settledOk =
       account?.status !== "updating" &&
       account?.status !== "error" &&
-      account?.status !== "suspended" &&
-      advanced &&
-      (value > startedAt ||
-        (target.lastUpdated !== null &&
-          !/:\d{2}:\d{2}$/.test(text?.trim() ?? "") &&
-          value === Math.floor(startedAt / 60000) * 60000));
+      account?.status !== "suspended";
+    // An account that was already 更新中 at the baseline may show the new time before our read, so its
+    // time need not advance from the baseline: finishing as normal with a time in this run is enough.
+    const updated =
+      settledOk &&
+      ((advanced && (value > startedAt || (target.lastUpdated !== null && inStartMinute))) ||
+        (target.updatingAtStart && value !== null && (value > startedAt || inStartMinute)));
     return {
       name: target.name,
       beforeLastUpdatedAt: iso(target.lastUpdated),

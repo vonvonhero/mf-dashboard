@@ -88,25 +88,23 @@ export function compareRefresh(
 ): RefreshResult & { evidence: RefreshEvidence; remainingCount: number } {
   const observed = new Map(accounts.map((account) => [account.mfId, account]));
   const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
-  const pending: string[] = [];
   const rows = targets.map((target) => {
     const account = observed.get(target.mfId);
     const text = account?.lastUpdated;
     const value = lastUpdate(text, observedAt);
     const advanced = value !== null && (target.lastUpdated === null || value > target.lastUpdated);
     // A changed minute on the baseline read after job start can prove an update in the start minute.
-    // An account still shown as updating has not finished, whatever its time says.
+    // Only an account that now reads as normal (or unreadable) can count: one still updating has not
+    // finished, and one that ended in an error or was suspended did not refresh, whatever its time says.
     const updated =
       account?.status !== "updating" &&
+      account?.status !== "error" &&
+      account?.status !== "suspended" &&
       advanced &&
       (value > startedAt ||
         (target.lastUpdated !== null &&
           !/:\d{2}:\d{2}$/.test(text?.trim() ?? "") &&
           value === Math.floor(startedAt / 60000) * 60000));
-    // Stop waiting for an account that ended in an error or was suspended: it stays incomplete,
-    // but waiting the full limit every morning for it would not change the result.
-    if (!updated && account?.status !== "error" && account?.status !== "suspended")
-      pending.push(target.name);
     return {
       name: target.name,
       beforeLastUpdatedAt: iso(target.lastUpdated),
@@ -118,8 +116,7 @@ export function compareRefresh(
   return {
     completed: incompleteAccounts.length === 0,
     incompleteAccounts,
-    // Accounts still being waited for (incomplete accounts that ended in an error are not counted).
-    remainingCount: pending.length,
+    remainingCount: incompleteAccounts.length,
     evidence: {
       startedAt: new Date(startedAt).toISOString(),
       accountsObservedAt: new Date(observedAt).toISOString(),

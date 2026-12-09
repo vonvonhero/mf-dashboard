@@ -412,27 +412,21 @@ describe("clickRefreshButton", () => {
     });
   });
 
-  test("待つ間にエラーや一時停止になった口座は待つのをやめ、未完了として返す", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(started);
-    const before = [linked("a", "12/01 06:33", "updating"), linked("b", "12/01 06:33", "updating")];
-    const settled = [linked("a", "12/02 06:33"), linked("b", "12/01 06:33", "error")];
-    vi.mocked(getRegisteredAccounts)
-      .mockResolvedValueOnce({ accounts: before })
-      .mockResolvedValue({ accounts: settled });
-    const { page } = preparationPage();
-    page.waitForTimeout = vi.fn(async (ms) => {
-      vi.setSystemTime(Date.now() + ms);
-    });
-    const out = await clickRefreshButton(page, { maxWaitMinutes: 20, pollIntervalMs: 60000 });
-    expect(out.result).toMatchObject({
-      completed: false,
-      remainingCount: 0,
-      incompleteAccounts: ["Institution b"],
-    });
-    // It returned on the first check after the click instead of waiting out the 20 minutes.
-    expect(Date.now() - started.getTime()).toBeLessThan(60000);
-  });
+  test.each(["error", "suspended"] as const)(
+    "更新中からエラー・一時停止（%s）になった口座は、時刻が進んでも更新済みにしない",
+    (status) => {
+      const start = started.getTime();
+      const targets = refreshTargets([linked("a", "12/01 06:33", "updating")], start);
+      for (const time of ["12/02 06:34", "12/01 06:33"]) {
+        const result = compareRefresh(targets, [linked("a", time, status)], start, start + 60000);
+        expect(result).toMatchObject({
+          completed: false,
+          remainingCount: 1,
+          incompleteAccounts: ["Institution a"],
+        });
+      }
+    },
+  );
 
   test("開始分内の更新は開始後に採った基準値から前進した場合だけ認める", () => {
     const old = linked("a", "12/01 06:33");

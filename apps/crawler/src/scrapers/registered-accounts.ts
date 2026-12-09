@@ -43,18 +43,23 @@ export async function getRegisteredAccounts(
             amount: cells[1]?.textContent ?? "",
             date: cells[2]?.textContent ?? "",
             // Only the text a person sees. Every normal row also carries a hidden 「更新中」 span
-            // (display:none) next to 「正常」, and some rows hide the whole status cell; textContent
-            // read both as 更新中, so finished accounts never left "updating" (2026-12-09).
-            // innerText already skips hidden children, but returns the raw text for a cell that is
-            // not rendered at all, so a hidden cell is read as empty. No named helpers here: the
-            // function is serialized into the page.
-            status: [...new Set([cells[3], ...statusCells])]
-              .map((cell) =>
-                cell && getComputedStyle(cell).display !== "none"
-                  ? (cell as HTMLElement).innerText
-                  : "",
-              )
-              .join(" "),
+            // (display:none) next to 「正常」, and some rows hide one of the status cells; textContent
+            // read the hidden span, so finished accounts never left "updating" (2026-12-09).
+            // innerText skips hidden children of a rendered cell. A cell with no boxes (itself or an
+            // ancestor hidden) gives no visible text. When nothing visible is left, keep the raw text:
+            // an unreadable row must stay as cautious as before (it may read as 更新中 and be waited
+            // for), never become "unknown", which a moved time could count as finished.
+            // No named helpers here: the function is serialized into the page.
+            status:
+              [...new Set([cells[3], ...statusCells])]
+                .map((cell) =>
+                  cell && cell.getClientRects().length > 0 ? (cell as HTMLElement).innerText : "",
+                )
+                .join(" ")
+                .trim() ||
+              [...new Set([cells[3], ...statusCells])]
+                .map((cell) => cell?.textContent ?? "")
+                .join(" "),
             link:
               cells[0]?.querySelector("a[href*='/accounts/show']")?.getAttribute("href") ||
               row.querySelector("a[href*='/accounts/edit/']")?.getAttribute("href") ||

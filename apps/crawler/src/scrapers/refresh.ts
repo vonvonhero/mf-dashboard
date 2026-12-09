@@ -326,11 +326,14 @@ export async function clickRefreshButton(
   const observedAt = Date.now();
   if (registeredAccounts.accounts.length === 0)
     throw new Error("No registered account rows found before refresh");
-  const targets = refreshTargets(
-    registeredAccounts.accounts,
-    observedAt,
-    options.waitExclusions ?? getRefreshWaitExclusions(),
-  );
+  const waitExclusions = options.waitExclusions ?? getRefreshWaitExclusions();
+  const targets = refreshTargets(registeredAccounts.accounts, observedAt, waitExclusions);
+  if (waitExclusions.length > 0) {
+    // Counts only: the evidence does not carry excluded accounts yet (follow-up).
+    const excluded =
+      refreshTargets(registeredAccounts.accounts, observedAt).length - targets.length;
+    info(`Not waiting for ${excluded} account(s) listed in REFRESH_WAIT_EXCLUDE`);
+  }
   const linkedIds = registeredAccounts.accounts
     .filter((account) => account.type === "自動連携")
     .map((account) => account.mfId);

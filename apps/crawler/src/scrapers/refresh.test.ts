@@ -364,6 +364,103 @@ describe("clickRefreshButton", () => {
     expect(button.click).toHaveBeenCalledOnce();
   });
 
+  test("ログイン直後に更新中だった口座も対象にし、更新が終わるまで待つ（12/08・09 の再現）", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(started);
+    // MoneyForward starts refreshing on login, so the baseline before the click already shows 更新中.
+    const before = [linked("a", "12/01 06:33", "updating"), linked("b", "12/01 06:33", "updating")];
+    // The clock is 06:33:10 JST at the start and moves with each wait; times must not be in the future.
+    const halfway = [linked("a", "12/02 06:33"), linked("b", "12/01 06:33", "updating")];
+    const done = [linked("a", "12/02 06:33"), linked("b", "12/02 06:34")];
+    vi.mocked(getRegisteredAccounts)
+      .mockResolvedValueOnce({ accounts: before })
+      .mockResolvedValueOnce({ accounts: halfway })
+      .mockResolvedValueOnce({ accounts: done });
+    const { page, button } = preparationPage();
+    page.waitForTimeout = vi.fn(async (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+    });
+    const onWaiting = vi.fn();
+    const out = await clickRefreshButton(page, { onWaiting, pollIntervalMs: 60000 });
+    expect(out.result).toMatchObject({
+      completed: true,
+      remainingCount: 0,
+      incompleteAccounts: [],
+    });
+    expect(out.result.evidence?.accounts.map((a) => a.name)).toEqual([
+      "Institution a",
+      "Institution b",
+    ]);
+    expect(onWaiting.mock.calls.map(([progress]) => progress.remainingCount)).toEqual([1, 0]);
+    expect(button.click).toHaveBeenCalledOnce();
+  });
+
+  test("更新中のままの口座は、時刻が進んでいても完了にしない", () => {
+    const start = started.getTime();
+    const targets = refreshTargets([linked("a", "12/01 06:33", "updating")], start);
+    expect(targets.map((target) => target.name)).toEqual(["Institution a"]);
+    const result = compareRefresh(
+      targets,
+      [linked("a", "12/02 06:34", "updating")],
+      start,
+      start + 60000,
+    );
+    expect(result).toMatchObject({
+      completed: false,
+      remainingCount: 1,
+      incompleteAccounts: ["Institution a"],
+    });
+  });
+
+  test.each(["error", "suspended"] as const)(
+    "更新中からエラー・一時停止（%s）になった口座は、時刻が進んでも更新済みにしない",
+    (status) => {
+      const start = started.getTime();
+      const targets = refreshTargets([linked("a", "12/01 06:33", "updating")], start);
+      for (const time of ["12/02 06:34", "12/01 06:33"]) {
+        const result = compareRefresh(targets, [linked("a", time, status)], start, start + 60000);
+        expect(result).toMatchObject({
+          completed: false,
+          remainingCount: 1,
+          incompleteAccounts: ["Institution a"],
+        });
+      }
+    },
+  );
+
+  test("基準の時点で更新中かつ時刻が進んでいた口座は、正常になれば時刻が同じでも完了にする", () => {
+    const start = started.getTime(); // 06:33:10 JST
+    // 06:34 is read at 06:34:10 so the baseline keeps it (a future time would be dropped to null).
+    for (const [time, baselineAt] of [
+      ["12/02 06:34", start + 60000],
+      ["12/02 06:33", start],
+    ] as const) {
+      const targets = refreshTargets([linked("a", time, "updating")], baselineAt);
+      expect(targets[0]?.lastUpdated).not.toBeNull();
+      const readAt = baselineAt + 60000;
+      expect(compareRefresh(targets, [linked("a", time, "updating")], start, readAt)).toMatchObject(
+        {
+          completed: false,
+        },
+      );
+      // Unreadable is not proof of finishing: only a normal (ok) row may skip the time check.
+      expect(compareRefresh(targets, [linked("a", time, "unknown")], start, readAt)).toMatchObject({
+        completed: false,
+      });
+      expect(compareRefresh(targets, [linked("a", time)], start, readAt)).toMatchObject({
+        completed: true,
+        incompleteAccounts: [],
+      });
+    }
+    // An old time stays incomplete even after the status returns to normal.
+    const stale = refreshTargets([linked("b", "12/01 06:33", "updating")], start);
+    expect(compareRefresh(stale, [linked("b", "12/01 06:33")], start, start + 60000)).toMatchObject(
+      {
+        completed: false,
+      },
+    );
+  });
+
   test("開始分内の更新は開始後に採った基準値から前進した場合だけ認める", () => {
     const old = linked("a", "12/01 06:33");
     const sameMinute = linked("b", "12/02 06:33");

@@ -51,6 +51,8 @@ interface RefreshTarget {
   mfId: string;
   name: string;
   lastUpdated: number | null;
+  /** The baseline already showed 更新中: its time may have moved before our read. */
+  updatingAtStart: boolean;
 }
 
 export function refreshTargets(accounts: AccountStatus[], observedAt: number): RefreshTarget[] {
@@ -65,12 +67,19 @@ export function refreshTargets(accounts: AccountStatus[], observedAt: number): R
   }
   // An unreadable status (unknown) is not one of the agreed exclusions (error, OTP, suspended, notice).
   // Keep it as a target so it cannot silently leave the check or make an empty set look complete.
+  // "updating" is the account MoneyForward is refreshing right now (it starts refreshing on login,
+  // before our click). It is exactly what we must wait for; excluding it emptied the targets and
+  // ended the wait right after the click (2026-12-08/09).
   return linked
-    .filter((account) => account.status === "ok" || account.status === "unknown")
+    .filter(
+      (account) =>
+        account.status === "ok" || account.status === "unknown" || account.status === "updating",
+    )
     .map((account) => ({
       mfId: account.mfId,
       name: account.name,
       lastUpdated: lastUpdate(account.lastUpdated, observedAt),
+      updatingAtStart: account.status === "updating",
     }));
 }
 
@@ -83,16 +92,34 @@ export function compareRefresh(
   const observed = new Map(accounts.map((account) => [account.mfId, account]));
   const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
   const rows = targets.map((target) => {
-    const text = observed.get(target.mfId)?.lastUpdated;
+    const account = observed.get(target.mfId);
+    const text = account?.lastUpdated;
     const value = lastUpdate(text, observedAt);
     const advanced = value !== null && (target.lastUpdated === null || value > target.lastUpdated);
     // A changed minute on the baseline read after job start can prove an update in the start minute.
+    // Only an account that now reads as normal (or unreadable) can count: one still updating has not
+    // finished, and one that ended in an error or was suspended did not refresh, whatever its time says.
+    const minuteOnly = !/:\d{2}:\d{2}$/.test(text?.trim() ?? "");
+    const inStartMinute =
+      value !== null && minuteOnly && value === Math.floor(startedAt / 60000) * 60000;
+    const settledOk =
+      account?.status !== "updating" &&
+      account?.status !== "error" &&
+      account?.status !== "suspended";
+    // An account that was already 更新中 at the baseline may show the new time before our read, so its
+    // time need not advance from the baseline: finishing as normal (ok, not merely unreadable) with a
+    // time in this run is enough. Leaving 更新中 is itself the evidence that the update running at the
+    // start has finished, so a same-minute time is accepted here.
+    const finishedFromUpdating =
+      target.updatingAtStart &&
+      account?.status === "ok" &&
+      value !== null &&
+      (value > startedAt || inStartMinute);
     const updated =
-      advanced &&
-      (value > startedAt ||
-        (target.lastUpdated !== null &&
-          !/:\d{2}:\d{2}$/.test(text?.trim() ?? "") &&
-          value === Math.floor(startedAt / 60000) * 60000));
+      (settledOk &&
+        advanced &&
+        (value > startedAt || (target.lastUpdated !== null && inStartMinute))) ||
+      finishedFromUpdating;
     return {
       name: target.name,
       beforeLastUpdatedAt: iso(target.lastUpdated),

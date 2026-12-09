@@ -107,11 +107,19 @@ export function compareRefresh(
       account?.status !== "error" &&
       account?.status !== "suspended";
     // An account that was already 更新中 at the baseline may show the new time before our read, so its
-    // time need not advance from the baseline: finishing as normal with a time in this run is enough.
+    // time need not advance from the baseline: finishing as normal (ok, not merely unreadable) with a
+    // time in this run is enough. Leaving 更新中 is itself the evidence that the update running at the
+    // start has finished, so a same-minute time is accepted here.
+    const finishedFromUpdating =
+      target.updatingAtStart &&
+      account?.status === "ok" &&
+      value !== null &&
+      (value > startedAt || inStartMinute);
     const updated =
-      settledOk &&
-      ((advanced && (value > startedAt || (target.lastUpdated !== null && inStartMinute))) ||
-        (target.updatingAtStart && value !== null && (value > startedAt || inStartMinute)));
+      (settledOk &&
+        advanced &&
+        (value > startedAt || (target.lastUpdated !== null && inStartMinute))) ||
+      finishedFromUpdating;
     return {
       name: target.name,
       beforeLastUpdatedAt: iso(target.lastUpdated),

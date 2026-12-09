@@ -430,14 +430,24 @@ describe("clickRefreshButton", () => {
 
   test("基準の時点で更新中かつ時刻が進んでいた口座は、正常になれば時刻が同じでも完了にする", () => {
     const start = started.getTime(); // 06:33:10 JST
-    for (const time of ["12/02 06:34", "12/02 06:33"]) {
-      const targets = refreshTargets([linked("a", time, "updating")], start);
-      expect(
-        compareRefresh(targets, [linked("a", time, "updating")], start, start + 60000),
-      ).toMatchObject({
+    // 06:34 is read at 06:34:10 so the baseline keeps it (a future time would be dropped to null).
+    for (const [time, baselineAt] of [
+      ["12/02 06:34", start + 60000],
+      ["12/02 06:33", start],
+    ] as const) {
+      const targets = refreshTargets([linked("a", time, "updating")], baselineAt);
+      expect(targets[0]?.lastUpdated).not.toBeNull();
+      const readAt = baselineAt + 60000;
+      expect(compareRefresh(targets, [linked("a", time, "updating")], start, readAt)).toMatchObject(
+        {
+          completed: false,
+        },
+      );
+      // Unreadable is not proof of finishing: only a normal (ok) row may skip the time check.
+      expect(compareRefresh(targets, [linked("a", time, "unknown")], start, readAt)).toMatchObject({
         completed: false,
       });
-      expect(compareRefresh(targets, [linked("a", time)], start, start + 60000)).toMatchObject({
+      expect(compareRefresh(targets, [linked("a", time)], start, readAt)).toMatchObject({
         completed: true,
         incompleteAccounts: [],
       });

@@ -14,6 +14,7 @@ const POLL_INTERVAL_MS = 60000; // 60 seconds
 const NAVIGATION_RETRY_DELAY_MS = 1000;
 const NAVIGATION_TIMEOUT_MS = 60000;
 const REFRESH_BUTTON_TIMEOUT_MS = 15000;
+const REFRESH_ANSWER_TIMEOUT_MS = 15000;
 
 interface NavigationOptions {
   retryDelayMs?: number;
@@ -325,7 +326,7 @@ function watchRefreshAnswer(page: Page) {
       if (
         response.request().method() === "POST" &&
         origin === new URL(mfUrls.home).origin &&
-        /^\/\w*aggregation_queue\w*$/.test(pathname)
+        /^\/f?aggregation_queue\d*$/.test(pathname)
       ) {
         status = response.status();
         writeCrawlerDiagnostic({ event: "refresh_request_answered", http_status: status });
@@ -382,12 +383,15 @@ export async function clickRefreshButton(
     }
     startTime = Date.now();
     result = compareRefresh(targets, registeredAccounts.accounts, startedAt, observedAt);
-    if (targets.length === 0) return { result, registeredAccounts };
 
-    info("Waiting for each account's last update to advance...");
-    await runRefreshStage("refresh_start_wait", () =>
-      page.waitForTimeout(Math.min(3000, maxWaitTimeMs)),
-    );
+    await runRefreshStage("refresh_start_wait", async () => {
+      const first = Math.min(3000, maxWaitTimeMs);
+      await page.waitForTimeout(first);
+      // Normally answered within a second. Leaving the page would cancel a slow request.
+      const limit = Math.min(REFRESH_ANSWER_TIMEOUT_MS, maxWaitTimeMs);
+      for (let waited = first; answer.status() === null && waited < limit; waited += 1000)
+        await page.waitForTimeout(1000);
+    });
   } finally {
     answer.stop();
   }
@@ -395,8 +399,14 @@ export async function clickRefreshButton(
   if (refused !== null && refused >= 400) {
     // Nothing was started, so waiting cannot help. Never press again: the answer was a refusal.
     warn(`MoneyForward refused the refresh request (HTTP ${refused})`);
-    return { result: { ...result, refusedStatus: refused }, registeredAccounts };
+    return {
+      result: { ...result, completed: false, refusedStatus: refused },
+      registeredAccounts,
+    };
   }
+  if (targets.length === 0) return { result, registeredAccounts };
+
+  info("Waiting for each account's last update to advance...");
   const deadline = startTime + maxWaitTimeMs;
   let finalCheck = false;
   while (Date.now() < deadline) {

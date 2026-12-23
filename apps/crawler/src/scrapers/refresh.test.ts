@@ -297,7 +297,11 @@ describe("clickRefreshButton: MoneyForward の返事", () => {
   };
 
   // The page sends the request on click; the answer arrives while the start is awaited.
-  function answeringPage(answers: { status: number; method?: string; url?: string }[]) {
+  function answeringPage(
+    answers: { status: number; method?: string; url?: string }[],
+    afterMs = 3000,
+  ) {
+    let waited = 0;
     const { page, button } = preparationPage();
     const listeners = new Set<(response: unknown) => void>();
     page.on = vi.fn((event: string, listener: (response: unknown) => void) => {
@@ -310,7 +314,9 @@ describe("clickRefreshButton: MoneyForward の返事", () => {
     }) as unknown as Page["off"];
     page.waitForTimeout = vi.fn(async (ms) => {
       vi.setSystemTime(Date.now() + ms);
-      if (ms !== 3000) return;
+      const before = waited;
+      waited += ms;
+      if (before >= afterMs || waited < afterMs) return;
       for (const { status, method = "POST", url = "/aggregation_queue" } of answers) {
         for (const listener of listeners)
           listener({
@@ -340,7 +346,6 @@ describe("clickRefreshButton: MoneyForward の返事", () => {
     expect(registeredAccounts.accounts).toEqual([account]);
     expect(button.click).toHaveBeenCalledOnce();
     expect(getRegisteredAccounts).toHaveBeenCalledOnce();
-    expect(page.waitForTimeout).toHaveBeenCalledOnce();
     expect(diagnostics("refresh_request_answered")).toEqual([
       expect.objectContaining({ http_status: status }),
     ]);
@@ -371,6 +376,25 @@ describe("clickRefreshButton: MoneyForward の返事", () => {
     expect(result).toMatchObject({ completed: true, remainingCount: 0 });
     expect(result.refusedStatus).toBeUndefined();
     expect(listeners.size).toBe(0);
+  });
+
+  test("返事が遅くても、断られたことに気づく", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-12-01T21:33:10.000Z");
+    vi.setSystemTime(start);
+    vi.mocked(getRegisteredAccounts).mockResolvedValue({ accounts: [account] });
+    const { page } = answeringPage([{ status: 403 }], 12_000);
+    const { result } = await clickRefreshButton(page);
+    expect(result.refusedStatus).toBe(403);
+    expect(Date.now() - start.getTime()).toBe(12_000);
+  });
+
+  test("待つ口座が無くても、断られたら完了にしない", async () => {
+    vi.mocked(getRegisteredAccounts).mockResolvedValue({ accounts: [account] });
+    const { page } = answeringPage([{ status: 403 }]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { result } = await clickRefreshButton(page, { waitExclusions: [account.name] });
+    expect(result).toMatchObject({ completed: false, refusedStatus: 403, remainingCount: 0 });
   });
 
   test("クリックに失敗しても、監視を外す", async () => {

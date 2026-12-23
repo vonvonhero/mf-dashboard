@@ -24,13 +24,13 @@
     "knip": "knip"
   },
   "devDependencies": {
-    "knip": "6.36.0",
-    "lefthook": "2.1.14",
-    "oxfmt": "0.68.0",
-    "oxlint": "1.83.0",
-    "oxlint-tsgolint": "7.0.2001",
-    "tsx": "4.23.13",
-    "turbo": "2.10.13"
+    "knip": "6.40.0",
+    "lefthook": "2.1.17",
+    "oxfmt": "0.72.0",
+    "oxlint": "1.87.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "tsx": "4.23.16",
+    "turbo": "2.11.17"
   },
-  "packageManager": "pnpm@12.4.2"
+  "packageManager": "pnpm@12.30.1"
 }

@@ -200,6 +200,8 @@ export interface RefreshResult {
   incompleteAccounts: string[];
   remainingCount?: number;
   evidence?: RefreshEvidence;
+  /** HTTP status of MoneyForward's refusal; the refresh never started. */
+  refusedStatus?: number;
 }
 
 // --- Scraped Data ---

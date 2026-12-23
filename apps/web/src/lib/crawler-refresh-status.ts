@@ -62,6 +62,15 @@ function readReason(value: unknown): CrawlerRunReason | null {
             incompleteAccounts: value.incompleteAccounts,
           }
         : null;
+    case "refresh_refused":
+      return isNonNegativeFiniteNumber(value.httpStatus) && isStringArray(value.incompleteAccounts)
+        ? {
+            code: value.code,
+            message: value.message,
+            httpStatus: value.httpStatus,
+            incompleteAccounts: value.incompleteAccounts,
+          }
+        : null;
     case "moneyforward_timeout":
       return typeof value.operation === "string" && isNonNegativeFiniteNumber(value.timeoutMs)
         ? {

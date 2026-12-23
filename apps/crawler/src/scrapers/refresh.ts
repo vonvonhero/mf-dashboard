@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RegisteredAccounts, RefreshResult } from "@mf-dashboard/db/types";
 import { mfUrls } from "@mf-dashboard/meta/urls";
-import type { Page } from "playwright";
+import type { Page, Response } from "playwright";
 import { safeErrorDetails, writeCrawlerDiagnostic } from "../auth/diagnostics.js";
 import { debug, info, warn } from "../logger.js";
 import { withAccountsPageDiagnostics } from "./accounts-diagnostics.js";
@@ -14,6 +14,7 @@ const POLL_INTERVAL_MS = 60000; // 60 seconds
 const NAVIGATION_RETRY_DELAY_MS = 1000;
 const NAVIGATION_TIMEOUT_MS = 60000;
 const REFRESH_BUTTON_TIMEOUT_MS = 15000;
+const REFRESH_ANSWER_TIMEOUT_MS = 15000;
 
 interface NavigationOptions {
   retryDelayMs?: number;
@@ -312,6 +313,32 @@ export async function prepareRefreshPage(
   }
 }
 
+/**
+ * Watch MoneyForward's answer to the refresh request that the button sends (an XHR to
+ * /aggregation_queue). The click itself succeeds even when the request is refused, as with every
+ * morning run since 2026-12-22 (HTTP 403); only the answer tells.
+ */
+function watchRefreshAnswer(page: Page) {
+  let status: number | null = null;
+  const onResponse = (response: Response) => {
+    try {
+      const { origin, pathname } = new URL(response.url());
+      if (
+        response.request().method() === "POST" &&
+        origin === new URL(mfUrls.home).origin &&
+        /^\/f?aggregation_queue\d*$/.test(pathname)
+      ) {
+        status = response.status();
+        writeCrawlerDiagnostic({ event: "refresh_request_answered", http_status: status });
+      }
+    } catch {
+      // Watching must never break the refresh.
+    }
+  };
+  page.on("response", onResponse);
+  return { status: () => status, stop: () => page.off("response", onResponse) };
+}
+
 export async function clickRefreshButton(
   page: Page,
   options: RefreshOptions = {},
@@ -340,26 +367,47 @@ export async function clickRefreshButton(
 
   await prepareRefreshPage(page);
 
-  const refreshButton = page.locator('a:has-text("一括更新")').first();
+  let startTime: number;
+  let result: ReturnType<typeof compareRefresh>;
+  const answer = watchRefreshAnswer(page);
   try {
-    await runRefreshStage("button_click", () => refreshButton.click({ timeout: 5000 }));
-  } catch (error) {
-    const dismissed = await runRefreshStage("modal_dismiss", () => dismissBlockingModal(page));
-    if (!dismissed) {
-      throw error;
+    const refreshButton = page.locator('a:has-text("一括更新")').first();
+    try {
+      await runRefreshStage("button_click", () => refreshButton.click({ timeout: 5000 }));
+    } catch (error) {
+      const dismissed = await runRefreshStage("modal_dismiss", () => dismissBlockingModal(page));
+      if (!dismissed) {
+        throw error;
+      }
+      await runRefreshStage("button_click_retry", () => refreshButton.click({ timeout: 5000 }));
     }
-    await runRefreshStage("button_click_retry", () => refreshButton.click({ timeout: 5000 }));
-  }
+    startTime = Date.now();
+    result = compareRefresh(targets, registeredAccounts.accounts, startedAt, observedAt);
 
-  const startTime = Date.now();
-  const deadline = startTime + maxWaitTimeMs;
-  let result = compareRefresh(targets, registeredAccounts.accounts, startedAt, observedAt);
+    await runRefreshStage("refresh_start_wait", async () => {
+      const first = Math.min(3000, maxWaitTimeMs);
+      await page.waitForTimeout(first);
+      // Normally answered within a second. Leaving the page would cancel a slow request.
+      const limit = Math.min(REFRESH_ANSWER_TIMEOUT_MS, maxWaitTimeMs);
+      for (let waited = first; answer.status() === null && waited < limit; waited += 1000)
+        await page.waitForTimeout(1000);
+    });
+  } finally {
+    answer.stop();
+  }
+  const refused = answer.status();
+  if (refused !== null && refused >= 400) {
+    // Nothing was started, so waiting cannot help. Never press again: the answer was a refusal.
+    warn(`MoneyForward refused the refresh request (HTTP ${refused})`);
+    return {
+      result: { ...result, completed: false, refusedStatus: refused },
+      registeredAccounts,
+    };
+  }
   if (targets.length === 0) return { result, registeredAccounts };
 
   info("Waiting for each account's last update to advance...");
-  await runRefreshStage("refresh_start_wait", () =>
-    page.waitForTimeout(Math.min(3000, maxWaitTimeMs)),
-  );
+  const deadline = startTime + maxWaitTimeMs;
   let finalCheck = false;
   while (Date.now() < deadline) {
     try {

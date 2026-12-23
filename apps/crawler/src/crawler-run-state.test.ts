@@ -142,6 +142,15 @@ describe("crawler run state file", () => {
       },
     ],
     [
+      "refresh_refused",
+      {
+        code: "refresh_refused",
+        message: "更新が断られました",
+        httpStatus: 403,
+        incompleteAccounts: ["Institution A"],
+      },
+    ],
+    [
       "moneyforward_timeout",
       {
         code: "moneyforward_timeout",

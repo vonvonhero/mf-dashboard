@@ -23,6 +23,12 @@ export type CrawlerRunReason =
       maxWaitMinutes: number;
       incompleteAccounts: string[];
     }
+  | {
+      code: "refresh_refused";
+      message: string;
+      httpStatus: number;
+      incompleteAccounts: string[];
+    }
   | { code: "moneyforward_timeout"; message: string; operation: string; timeoutMs: number }
   | { code: "navigation_failed"; message: string; url: string }
   | { code: "selector_not_found"; message: string; selector: string }
@@ -168,6 +174,8 @@ function isCrawlerRunReason(value: unknown): value is CrawlerRunReason {
       return (
         isNonNegativeFiniteNumber(value.maxWaitMinutes) && isStringArray(value.incompleteAccounts)
       );
+    case "refresh_refused":
+      return isNonNegativeFiniteNumber(value.httpStatus) && isStringArray(value.incompleteAccounts);
     case "moneyforward_timeout":
       return typeof value.operation === "string" && isNonNegativeFiniteNumber(value.timeoutMs);
     case "navigation_failed":

@@ -10,6 +10,8 @@
     "./chat/tools": "./src/chat/tools.ts",
     "./config": "./src/config.ts",
     "./categorization": "./src/categorization.ts",
+    "./insights/analysis-tools": "./src/insights/analysis-tools.ts",
+    "./insights/tools": "./src/insights/tools.ts",
     "./bank-balance-forecast": "./src/bank-balance-forecast.ts",
     "./recurring-candidates": "./src/recurring-candidates.ts",
     "./types": "./src/types.ts"
@@ -20,13 +22,13 @@
     "generate:demo-insights": "DB_PATH=../../data/demo.db tsx --env-file=../../.env scripts/generate-demo-insights.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.56",
-    "@ai-sdk/google": "4.0.74",
-    "@ai-sdk/openai": "4.0.69",
+    "@ai-sdk/anthropic": "4.0.127",
+    "@ai-sdk/google": "4.0.148",
+    "@ai-sdk/openai": "4.0.143",
     "@mf-dashboard/date-utils": "workspace:*",
     "@mf-dashboard/db": "workspace:*",
-    "ai": "7.0.105",
-    "zod": "4.6.5"
+    "ai": "7.1.17",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "catalog:",

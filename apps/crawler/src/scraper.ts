@@ -130,12 +130,19 @@ async function scrapeGlobalData(
       } else {
         await progress.warnStep(
           refreshStep,
-          {
-            code: "refresh_timeout",
-            message: "金融機関の一括更新が待機時間を超えました",
-            maxWaitMinutes: getMaxWaitMinutes(),
-            incompleteAccounts: refreshResult.incompleteAccounts,
-          },
+          refreshResult.refusedStatus === undefined
+            ? {
+                code: "refresh_timeout",
+                message: "金融機関の一括更新が待機時間を超えました",
+                maxWaitMinutes: getMaxWaitMinutes(),
+                incompleteAccounts: refreshResult.incompleteAccounts,
+              }
+            : {
+                code: "refresh_refused",
+                message: "金融機関の一括更新が MoneyForward に断られました",
+                httpStatus: refreshResult.refusedStatus,
+                incompleteAccounts: refreshResult.incompleteAccounts,
+              },
           {
             maxWaitMinutes: getMaxWaitMinutes(),
             remainingCount: refreshResult.remainingCount ?? refreshResult.incompleteAccounts.length,
